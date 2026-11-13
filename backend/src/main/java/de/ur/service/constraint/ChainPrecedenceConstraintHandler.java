@@ -1,11 +1,9 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintStatus;
-import de.ur.dao.ConstraintType;
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintType;
+import de.ur.model.StatementType;
 import de.ur.service.EplQueryHelper;
-import de.ur.service.GenericStatusUpdateListener;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -16,47 +14,64 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
     }
 
     @Override
-    public void createFulfillmentQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createFulfillmentQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s')]
                 """.formatted(name, name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
         }
 
-        var statement = esperService.deployStatements(name + "_fulfill", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.FULFILLED, true, constraintService, esperService, StatementType.FULFILLMENT));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.FULFILLMENT, query);
+        deploy(constraint, query, StatementType.FULFILLMENT, true);
     }
 
     @Override
-    public void createTemporaryViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createTemporaryViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT id, name, type, timestamp
                 FROM constraintStatus
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        var statement = esperService.deployStatements(name + "_temp_vio", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.TEMPORARY_VIOLATION, false, constraintService, esperService, StatementType.TEMPORARY_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.TEMPORARY_VIOLATION, query);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
     }
 
     @Override
-    public void createPermanentViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
-        String query = """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(name!='%s')]
-                """.formatted(name, name);
-
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
+    public void createPermanentViolationQuery(Constraint constraint) {
+        if (constraint.getActivationEvent() == null || constraint.getTargetEvent() == null) {
+            return;
         }
+        String activationMatch = eventMatch("a", constraint.getActivationEvent(), constraint.getActivationCondition());
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            activationMatch += " AND " + EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition());
+        }
+        String targetMatch = eventMatch("b", constraint.getTargetEvent(), constraint.getTargetCondition());
 
-        var statement = esperService.deployStatements(name + "_perm_vio", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.PERMANENT_VIOLATION, true, constraintService, esperService, StatementType.PERMANENT_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.PERMANENT_VIOLATION, query);
+        // Target directly after a task that is no matching activation
+        String query = """
+                SELECT b.id as id, b.timestamp as timestamp
+                FROM PATTERN [every a=GenericEvent(task=true) -> b=GenericEvent(task=true)]
+                WHERE %s AND NOT coalesce(%s, false)
+                """.formatted(targetMatch, activationMatch);
+
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+
+        // Target as the very first task
+        String firstQuery = """
+                SELECT b.id as id, b.timestamp as timestamp
+                FROM PATTERN [b=GenericEvent(task=true)]
+                WHERE %s
+                """.formatted(targetMatch);
+
+        deploy(constraint, firstQuery, StatementType.PERMANENT_VIOLATION, true);
+    }
+
+    @Override
+    public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
+        return hypothesis.isTarget() && !hypothesis.lastTaskIsActivation();
     }
 }

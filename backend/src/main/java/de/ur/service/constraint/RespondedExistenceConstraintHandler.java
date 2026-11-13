@@ -1,11 +1,9 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintStatus;
-import de.ur.dao.ConstraintType;
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintType;
+import de.ur.model.StatementType;
 import de.ur.service.EplQueryHelper;
-import de.ur.service.GenericStatusUpdateListener;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -16,7 +14,8 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
     }
 
     @Override
-    public void createFulfillmentQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createFulfillmentQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT a.id, a.name, a.type, a.timestamp as timestamp
                 FROM pattern [
@@ -27,13 +26,11 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
         }
 
-        var statement = esperService.deployStatements(name + "_fulfill", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.FULFILLED, true, constraintService, esperService, StatementType.FULFILLMENT));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.FULFILLMENT, query);
+        deploy(constraint, query, StatementType.FULFILLMENT, true);
 
 
         // Also need to handle the case when B happens after A
@@ -45,30 +42,27 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query2 = appendCondition(query2, EplQueryHelper.toEplCorrelation(correlation));
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            query2 = appendCondition(query2, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
         }
 
-        var statement2 = esperService.deployStatements(name + "_fulfill_after", query2);
-        statement2.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.FULFILLED, true, constraintService, esperService, StatementType.FULFILLMENT));
-        addConstraintStatement(name, statement2.getDeploymentId(), StatementType.FULFILLMENT, query2);
+        deploy(constraint, query2, StatementType.FULFILLMENT, true);
     }
 
     @Override
-    public void createTemporaryViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createTemporaryViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT id, name, type, timestamp
                 FROM constraintStatus
                 WHERE name = '%s' AND type = 'ACTIVATION'
                 """.formatted(name);
 
-        var statement = esperService.deployStatements(name + "_temp_vio", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.TEMPORARY_VIOLATION, false, constraintService, esperService, StatementType.TEMPORARY_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.TEMPORARY_VIOLATION, query);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
     }
 
     @Override
-    public void createPermanentViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createPermanentViolationQuery(Constraint constraint) {
         // Responded existence doesn't have a permanent violation
     }
 }

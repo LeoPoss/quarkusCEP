@@ -34,8 +34,6 @@ dependencies {
 
     compileOnly("org.projectlombok:lombok:$lombokVersion")
     annotationProcessor("org.projectlombok:lombok:$lombokVersion")
-
-    implementation("org.jspecify:jspecify:1.0.0")
 }
 
 group = "de.ur"

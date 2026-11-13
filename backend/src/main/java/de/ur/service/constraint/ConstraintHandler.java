@@ -1,23 +1,37 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintType;
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
-import de.ur.dto.ConditionRequest;
-
-import java.util.Set;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintCondition;
+import de.ur.model.ConstraintType;
+import de.ur.model.Event;
+import de.ur.model.StatementType;
 
 public interface ConstraintHandler {
     ConstraintType getType();
 
-    void createDetectionQuery(StatementType type, String name, de.ur.dao.Event event, ConditionRequest condition, CorrelationCondition correlationCondition, Set<String> relevantKeys, ConditionRequest activationCondition, ConditionRequest targetCondition);
+    void createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition);
 
-    default void createFulfillmentQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    default void createFulfillmentQuery(Constraint constraint) {
     }
 
-    default void createTemporaryViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    default void createTemporaryViolationQuery(Constraint constraint) {
     }
 
-    default void createPermanentViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    default void createPermanentViolationQuery(Constraint constraint) {
+    }
+
+    /**
+     * Whether the hypothetical next event would permanently violate the constraint.
+     * Must mirror the permanent violation query of the handler.
+     */
+    default boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
+        return false;
+    }
+
+    /**
+     * Whether the permanent violation query stays deployed after the constraint was fulfilled.
+     */
+    default boolean monitorsAfterFulfillment() {
+        return false;
     }
 }

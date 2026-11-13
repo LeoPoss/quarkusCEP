@@ -1,4 +1,4 @@
-package de.ur.dao;
+package de.ur.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -17,11 +17,12 @@ public class Constraint {
     private ConstraintCondition targetCondition;
     private CorrelationCondition correlationCondition;
     private ConstraintType type;
-    private ConstraintStatus status;
+    // Written by Esper listener threads, read by HTTP threads
+    private volatile ConstraintStatus status;
     private boolean autoExecute;
     private String autoExecutePayload;
 
-    public void updateStatus(ConstraintStatus status) {
+    public synchronized void updateStatus(ConstraintStatus status) {
         if (this.status == ConstraintStatus.PERMANENT_VIOLATION) {
             return;
         }

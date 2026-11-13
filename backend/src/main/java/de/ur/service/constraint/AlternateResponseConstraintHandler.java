@@ -1,11 +1,10 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintStatus;
-import de.ur.dao.ConstraintType;
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintStatus;
+import de.ur.model.ConstraintType;
+import de.ur.model.StatementType;
 import de.ur.service.EplQueryHelper;
-import de.ur.service.GenericStatusUpdateListener;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -16,7 +15,8 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
     }
 
     @Override
-    public void createFulfillmentQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createFulfillmentQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM pattern [
@@ -25,17 +25,16 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
         }
 
-        var statement = esperService.deployStatements(name + "_fulfill", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.FULFILLED, true, constraintService, esperService, StatementType.FULFILLMENT));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.FULFILLMENT, query);
+        deploy(constraint, query, StatementType.FULFILLMENT, true);
     }
 
     @Override
-    public void createTemporaryViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createTemporaryViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM pattern [
@@ -46,34 +45,33 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
+        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
+            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
         }
 
-        var statement = esperService.deployStatements(name + "_temp_vio", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.TEMPORARY_VIOLATION, false, constraintService, esperService, StatementType.TEMPORARY_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.TEMPORARY_VIOLATION, query);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
     }
 
     @Override
-    public void createPermanentViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createPermanentViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
+        // Second activation before the target of the first one
+        // ponytail: correlation ignored here, add filters on the correlated params when alternate templates need it
         String query = """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
+                SELECT c.id, c.name, c.type, c.timestamp as timestamp
                 FROM pattern [
-                    every (
-                        a=constraintStatus(type='ACTIVATION', name='%1$s')
-                        -> c=constraintStatus(type='ACTIVATION', name='%1$s')
-                        -> b=constraintStatus(type='TARGET', name='%1$s')
-                    )
+                    every a=constraintStatus(type='ACTIVATION', name='%1$s')
+                    -> (c=constraintStatus(type='ACTIVATION', name='%1$s')
+                        and not constraintStatus(type='TARGET', name='%1$s'))
                 ]
                 """.formatted(name);
 
-        if (EplQueryHelper.isCorrelationValid(correlation)) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(correlation));
-        }
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+    }
 
-        var statement = esperService.deployStatements(name + "_perm_vio", query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.PERMANENT_VIOLATION, true, constraintService, esperService, StatementType.PERMANENT_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.PERMANENT_VIOLATION, query);
+    @Override
+    public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
+        return hypothesis.isActivation()
+                && (constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION || hypothesis.activationPending());
     }
 }

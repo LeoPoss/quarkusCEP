@@ -179,6 +179,10 @@ export default function ConstraintQuickCreate() {
                     description: `Constraint "${constraint.payload.name}" created`,
                 });
             } catch (error: any) {
+                // Already seeded by an earlier click
+                if (error?.response?.status === 409) {
+                    continue;
+                }
                 toast.danger("Debug Seed Failed", {
                     description: `Failed to create "${constraint.payload.name}": ${error.message}`,
                 });

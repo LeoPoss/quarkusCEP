@@ -1,4 +1,4 @@
-package de.ur.dao;
+package de.ur.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -12,4 +12,6 @@ public class GenericEvent {
     private String eventType;
     private long timestamp;
     private Map<String, String> payload;
+    // Known as task by at least one constraint; chain templates count only tasks as "next event"
+    private boolean task;
 }

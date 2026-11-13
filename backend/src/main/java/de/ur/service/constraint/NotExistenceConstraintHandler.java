@@ -1,10 +1,8 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintStatus;
-import de.ur.dao.ConstraintType;
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
-import de.ur.service.GenericStatusUpdateListener;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintType;
+import de.ur.model.StatementType;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -15,21 +13,21 @@ public class NotExistenceConstraintHandler extends BaseConstraintHandler {
     }
 
     @Override
-    public void createPermanentViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createPermanentViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 SELECT id, name, type, timestamp
                 FROM constraintStatus
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        var statement = esperService.deployStatements(name, query);
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.PERMANENT_VIOLATION, false, constraintService, esperService, StatementType.PERMANENT_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.PERMANENT_VIOLATION, query);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, false);
     }
 
 
     @Override
-    public void createTemporaryViolationQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
+    public void createTemporaryViolationQuery(Constraint constraint) {
+        String name = constraint.getName();
         String query = """
                 INSERT INTO constraintStatus
                 SELECT '%s' as name, 'ACTIVATION' as type
@@ -37,15 +35,13 @@ public class NotExistenceConstraintHandler extends BaseConstraintHandler {
                      every a=GenericEvent() -> (timer:interval(0 sec) and not GenericEvent())
                  ];""".formatted(name);
 
-        var statement = esperService.deployStatements(name + "_TEMP_VIO", query);
-
-        statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.TEMPORARY_VIOLATION, false, constraintService, esperService, StatementType.TEMPORARY_VIOLATION));
-        addConstraintStatement(name, statement.getDeploymentId(), StatementType.TEMPORARY_VIOLATION, query);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
     }
 
     @Override
-    public void createFulfillmentQuery(String name, CorrelationCondition correlation, Long withinPeriod) {
-        if (withinPeriod != null) {
+    public void createFulfillmentQuery(Constraint constraint) {
+        String name = constraint.getName();
+        if (constraint.getWithinPeriod() != null) {
             String query = """
                             INSERT INTO constraintStatus
                             SELECT '%s' as name, 'FULFILLMENT' as type, a.timestamp as timestamp
@@ -53,13 +49,15 @@ public class NotExistenceConstraintHandler extends BaseConstraintHandler {
                                 a=constraintStatus(type='ACTIVATION', name='%s')
                                                         -> (timer:interval(%d sec) and not b=constraintStatus(type='TARGET', name='%s'))
                             ]
-                    """.formatted(name, name, withinPeriod, name);
+                    """.formatted(name, name, constraint.getWithinPeriod(), name);
 
 
-            var statement = esperService.deployStatements(name + "_FULFILLMENT", query);
-
-            statement.addListener(new GenericStatusUpdateListener(name, ConstraintStatus.FULFILLED, true, constraintService, esperService, StatementType.FULFILLMENT));
-            addConstraintStatement(name, statement.getDeploymentId(), StatementType.FULFILLMENT, query);
+            deploy(constraint, query, StatementType.FULFILLMENT, true);
         }
+    }
+
+    @Override
+    public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
+        return hypothesis.isTarget();
     }
 }

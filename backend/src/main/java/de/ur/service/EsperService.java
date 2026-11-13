@@ -4,36 +4,30 @@ import com.espertech.esper.common.client.EPCompiled;
 import com.espertech.esper.common.client.configuration.Configuration;
 import com.espertech.esper.common.client.util.NameAccessModifier;
 import com.espertech.esper.compiler.client.CompilerArguments;
+import com.espertech.esper.compiler.client.EPCompileException;
 import com.espertech.esper.compiler.client.EPCompiler;
 import com.espertech.esper.compiler.client.EPCompilerProvider;
 import com.espertech.esper.runtime.client.*;
-import de.ur.dao.GenericEvent;
-import de.ur.dao.StatementType;
+import de.ur.model.GenericEvent;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
-import jakarta.inject.Inject;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 @ApplicationScoped
 @Slf4j
 public class EsperService {
-    private final ConstraintService constraintService;
     @Getter
     private EPRuntime runtime;
-    private final Map<String, EPDeployment> deployments = new ConcurrentHashMap<>();
     private final EPCompiler compiler = EPCompilerProvider.getCompiler();
-
-    @Inject
-    public EsperService(ConstraintService constraintService) {
-        this.constraintService = constraintService;
-    }
+    private final Queue<String> retired = new ConcurrentLinkedQueue<>();
+    private final ReentrantReadWriteLock eventLock = new ReentrantReadWriteLock();
 
     void onStart(@Observes StartupEvent event) {
         log.info("Initializing Esper service");
@@ -43,10 +37,6 @@ public class EsperService {
 
         runtime = EPRuntimeProvider.getDefaultRuntime(configuration);
         log.info("Esper runtime initialized");
-
-
-        CompilerArguments compilerArgs = new CompilerArguments();
-        compilerArgs.getPath().add(runtime.getRuntimePath());
     }
 
     void onStop(@Observes ShutdownEvent event) {
@@ -73,48 +63,23 @@ public class EsperService {
             EPDeployment deployment = runtime.getDeploymentService()
                     .deploy(compiled);
             return deployment.getStatements()[0];
-        } catch (Exception ex) {
-            throw new RuntimeException(ex);
+        } catch (EPCompileException | EPDeployException ex) {
+            // Statements are generated from request data, so this is a bad request
+            throw new IllegalArgumentException("Invalid EPL: " + ex.getMessage(), ex);
         }
-    }
-
-
-    public boolean addListener(String deploymentId, String statementName, UpdateListener listener) {
-        EPDeployment deployment = deployments.get(deploymentId);
-        if (deployment == null) {
-            log.warn("Deployment not found: {}", deploymentId);
-            return false;
-        }
-
-        EPStatement statement = runtime.getDeploymentService().getStatement(deploymentId, statementName);
-        if (statement == null) {
-            log.warn("Statement not found: {} in deployment {}", statementName, deploymentId);
-            return false;
-        }
-
-        statement.addListener(listener);
-        return true;
-    }
-
-    public boolean removeListener(String deploymentId, String statementName, UpdateListener listener) {
-        EPDeployment deployment = deployments.get(deploymentId);
-        if (deployment == null) {
-            return false;
-        }
-
-        EPStatement statement = runtime.getDeploymentService().getStatement(deploymentId, statementName);
-        if (statement == null) {
-            return false;
-        }
-
-        statement.removeListener(listener);
-        return true;
     }
 
     public void sendEvent(Object event) {
-        if (runtime != null) {
-            runtime.getEventService().sendEventBean(event, event.getClass().getSimpleName());
+        if (runtime == null) {
+            return;
         }
+        eventLock.readLock().lock();
+        try {
+            runtime.getEventService().sendEventBean(event, event.getClass().getSimpleName());
+        } finally {
+            eventLock.readLock().unlock();
+        }
+        undeployRetired();
     }
 
     public void undeploy(String deploymentId) {
@@ -125,27 +90,47 @@ public class EsperService {
         }
     }
 
-    public void removeConstraint(String name) {
-        var constraint = constraintService.getConstraints().get(name);
-        var deploymentService = runtime.getDeploymentService();
+    /**
+     * Silences a deployment at once and undeploys it once no event is in flight. Safe to call from a listener:
+     * undeploying while an event is processed drops events that other statements derived from it.
+     */
+    public void retire(String deploymentId) {
+        EPDeployment deployment = runtime.getDeploymentService().getDeployment(deploymentId);
+        if (deployment == null) {
+            return;
+        }
+        for (EPStatement statement : deployment.getStatements()) {
+            statement.removeAllListeners();
+        }
+        retired.add(deploymentId);
+    }
 
-        // TODO Check what can be removed and what can't
-
-        constraint.getEplStatements().forEach((s) -> {
-            if (List.of(StatementType.FULFILLMENT, StatementType.PERMANENT_VIOLATION).contains(s.type())) {
+    private void undeployRetired() {
+        // A listener that sends events still holds the read lock; the outer sendEvent undeploys
+        if (retired.isEmpty() || eventLock.getReadHoldCount() > 0) {
+            return;
+        }
+        eventLock.writeLock().lock();
+        try {
+            String deploymentId;
+            while ((deploymentId = retired.poll()) != null) {
                 try {
-                    deploymentService.undeploy(s.deploymentId());
-                } catch (EPUndeployException e) {
-                    throw new RuntimeException(e);
+                    runtime.getDeploymentService().undeploy(deploymentId);
+                } catch (EPUndeployException | RuntimeException e) {
+                    // Retired twice, or the runtime was reset meanwhile
+                    log.debug("Skipped undeploy of {}: {}", deploymentId, e.getMessage());
                 }
             }
-        });
+        } finally {
+            eventLock.writeLock().unlock();
+        }
     }
 
     public void reset() {
         if (runtime != null) {
             runtime.destroy();
         }
+        retired.clear();
 
         Configuration configuration = new Configuration();
         configureEventTypes(configuration);

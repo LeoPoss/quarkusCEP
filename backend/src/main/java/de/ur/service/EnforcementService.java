@@ -1,9 +1,9 @@
 package de.ur.service;
 
-import de.ur.dao.EnforcementRule;
-import de.ur.dao.GenericEvent;
+import de.ur.model.EnforcementRule;
+import de.ur.model.GenericEvent;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
@@ -11,13 +11,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @ApplicationScoped
 @Slf4j
+@RequiredArgsConstructor
 public class EnforcementService {
 
-    @Inject
-    EsperService esperService;
+    private final EsperService esperService;
 
-    @Inject
-    ConstraintService constraintService;
+    private final TraceService traceService;
 
     private final Map<String, EnforcementRule> rules = new ConcurrentHashMap<>();
     private final Map<String, String> deploymentIds = new ConcurrentHashMap<>();
@@ -26,20 +25,20 @@ public class EnforcementService {
                                        String conditionParam, String conditionOperator, String conditionValue,
                                        long durationSeconds, String actionEventType) {
         if (rules.containsKey(name)) {
-            throw new IllegalArgumentException("Enforcement rule '" + name + "' already exists");
+            throw new AlreadyExistsException("Enforcement rule '" + name + "' already exists");
         }
 
         EnforcementRule rule = new EnforcementRule(name, signalType, conditionParam,
                 conditionOperator, conditionValue, durationSeconds, actionEventType, true, null);
-        rules.put(name, rule);
         deployRule(rule);
+        rules.put(name, rule);
         log.info("Enforcement rule '{}' created: if {} {} {} for {}s → {}",
                 name, conditionParam, conditionOperator, conditionValue, durationSeconds, actionEventType);
         return rule;
     }
 
     private void deployRule(EnforcementRule rule) {
-        String antiOp = invertOperator(rule.getConditionOperator());
+        String antiOp = EplQueryHelper.negateOperator(rule.getConditionOperator());
         String epl = String.format(
                 "@name('enforcement-%s') " +
                 "SELECT * FROM PATTERN [" +
@@ -59,7 +58,7 @@ public class EnforcementService {
         String depId = statement.getDeploymentId();
         deploymentIds.put(rule.getName(), depId);
 
-        esperService.addListener(depId, statement.getName(), (newEvents, oldEvents, s, r) -> {
+        statement.addListener((newEvents, oldEvents, s, r) -> {
             if (newEvents != null && newEvents.length > 0) {
                 fireRule(rule);
             }
@@ -76,15 +75,10 @@ public class EnforcementService {
 
         GenericEvent event = new GenericEvent(
                 UUID.randomUUID().toString(), rule.getActionEventType(),
-                System.nanoTime(), payload
+                System.nanoTime(), payload, true
         );
 
-        if (constraintService.getKnownEvents().contains(rule.getActionEventType())) {
-            constraintService.addToTrace(rule.getActionEventType(), payload, event.getTimestamp());
-        } else {
-            constraintService.getKnownEvents().add(rule.getActionEventType());
-            constraintService.addToTrace(rule.getActionEventType(), payload, event.getTimestamp());
-        }
+        traceService.addToTrace(rule.getActionEventType(), payload);
 
         esperService.sendEvent(event);
         rule.setLastFiredAt(System.currentTimeMillis());
@@ -103,13 +97,4 @@ public class EnforcementService {
 
     public Collection<EnforcementRule> getRules() { return rules.values(); }
     public void reset() { for (String name : List.copyOf(rules.keySet())) removeRule(name); }
-
-    private String invertOperator(String op) {
-        return switch (op) {
-            case ">" -> "<="; case "<" -> ">=";
-            case ">=" -> "<"; case "<=" -> ">";
-            case "=" -> "!="; case "!=" -> "=";
-            default -> { yield "!="; }
-        };
-    }
 }

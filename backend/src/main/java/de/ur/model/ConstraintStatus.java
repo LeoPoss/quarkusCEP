@@ -1,4 +1,4 @@
-package de.ur.dao;
+package de.ur.model;
 
 public enum ConstraintStatus {
     INIT,

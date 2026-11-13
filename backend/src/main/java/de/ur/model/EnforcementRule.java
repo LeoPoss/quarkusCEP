@@ -1,4 +1,4 @@
-package de.ur.dao;
+package de.ur.model;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

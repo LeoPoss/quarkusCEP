@@ -1,29 +1,39 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.CorrelationCondition;
-import de.ur.dao.StatementType;
-import de.ur.dto.ConditionRequest;
-import de.ur.service.ConstraintService;
+import com.espertech.esper.runtime.client.EPStatement;
+import de.ur.model.Constraint;
+import de.ur.model.ConstraintCondition;
+import de.ur.model.ConstraintStatus;
+import de.ur.model.CorrelationCondition;
+import de.ur.model.EplStatement;
+import de.ur.model.Event;
+import de.ur.model.StatementType;
 import de.ur.service.EsperService;
 import de.ur.service.EplQueryHelper;
-import jakarta.enterprise.context.ApplicationScoped;
+import de.ur.service.GenericStatusUpdateListener;
 import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 
-@ApplicationScoped
+import java.util.ArrayList;
+import java.util.List;
+import java.util.StringJoiner;
+import java.util.regex.Pattern;
+
 @Slf4j
 public abstract class BaseConstraintHandler implements ConstraintHandler {
+    private static final Pattern WHERE_CLAUSE = Pattern.compile("(?im)^\\s*WHERE\\b");
+
     @Inject
     protected EsperService esperService;
-    @Inject
-    protected ConstraintService constraintService;
 
     @Override
-    public void createDetectionQuery(StatementType type, String name, de.ur.dao.Event event, ConditionRequest condition, CorrelationCondition correlation, java.util.Set<String> relevantKeys, ConditionRequest activationCondition, ConditionRequest targetCondition) {
+    public void createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition) {
+        String name = constraint.getName();
+        CorrelationCondition correlation = constraint.getCorrelationCondition();
         if (condition.timer() == null) {
 
             // --- 1. Build the SELECT clause ---
-            java.util.StringJoiner selectClause = new java.util.StringJoiner(", ");
+            StringJoiner selectClause = new StringJoiner(", ");
             selectClause.add("id");
             selectClause.add("'" + name + "' as name");
             selectClause.add("'" + type + "' as type");
@@ -33,7 +43,7 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             String query = "INSERT INTO constraintStatus SELECT " + selectClause + " FROM GenericEvent";
 
             // --- 2. Build the WHERE clause from a list of all conditions ---
-            java.util.List<String> conditions = new java.util.ArrayList<>();
+            List<String> conditions = new ArrayList<>();
 
             // Condition A: The base event type
             conditions.add("eventType = '" + event.name() + "'");
@@ -52,16 +62,13 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             // --- 3. Assemble the final query ---
             query += " WHERE " + String.join(" AND ", conditions);
 
-            String statementName = name + "_" + type.name().toLowerCase();
-
-            var statement = esperService.deployStatements(statementName, query);
-            addConstraintStatement(name, statement.getDeploymentId(), type, query);
+            deploy(constraint, query, type);
         } else {
 
             // --- Timer-based detection query using pattern matching ---
 
             // --- 1. Build the SELECT clause with t1 prefix ---
-            java.util.StringJoiner selectClause = new java.util.StringJoiner(", ");
+            StringJoiner selectClause = new StringJoiner(", ");
             selectClause.add("t1.id AS id");
             selectClause.add("'" + name + "' AS name");
             selectClause.add("'" + type + "' AS type");
@@ -71,7 +78,7 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             String query = "INSERT INTO constraintStatus SELECT " + selectClause + " FROM pattern [";
 
             // --- 2. Build the pattern conditions ---
-            java.util.List<String> patternConditions = new java.util.ArrayList<>();
+            List<String> patternConditions = new ArrayList<>();
 
             // Condition A: The base event type
             patternConditions.add("eventType = '" + event.name() + "'");
@@ -100,10 +107,7 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             
             query += "]";
 
-            String statementName = name + "_" + type.name().toLowerCase();
-
-            var statement = esperService.deployStatements(statementName, query);
-            addConstraintStatement(name, statement.getDeploymentId(), type, query);
+            deploy(constraint, query, type);
         }
 
     }
@@ -114,46 +118,49 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             return baseQuery;
         }
 
-        // Check if a WHERE clause already exists (case-insensitive)
-        // FIXME will also trigger if "WHERE" is included in any parameter name
-        if (baseQuery.toUpperCase().contains("WHERE")) {
+        // A WHERE clause starts its own line; a constraint name containing "where" sits inside a line
+        if (WHERE_CLAUSE.matcher(baseQuery).find()) {
             return baseQuery + " AND " + conditionPart;
         } else {
             return baseQuery + " WHERE " + conditionPart;
         }
     }
 
-    private String negateCondition(ConditionRequest condition) {
-        String negatedOperator = switch (condition.operator()) {
-            case ">" -> "<=";
-            case ">=" -> "<";
-            case "<" -> ">=";
-            case "<=" -> ">";
-            case "=" -> "!=";
-            case "!=" -> "=";
-            default -> throw new IllegalArgumentException("Unsupported operator: " + condition.operator());
-        };
-
-        String safeParam = condition.param().replace("'", "''");
-
-        // Check for boolean type
-        if ("true".equalsIgnoreCase(condition.value()) || "false".equalsIgnoreCase(condition.value())) {
-            String booleanLiteral = condition.value().toUpperCase();
-            return "cast(payload('%s'), boolean) %s %s".formatted(safeParam, negatedOperator, booleanLiteral);
-        }
-
-        // Check for numeric type
-        try {
-            new java.math.BigDecimal(condition.value());
-            return "cast(payload('%s'), double) %s %s".formatted(safeParam, negatedOperator, condition.value());
-        } catch (NumberFormatException e) {
-            // Default to string type
-            String safeValue = condition.value().replace("'", "''");
-            return "payload('%s') %s '%s'".formatted(safeParam, negatedOperator, safeValue);
-        }
+    private String negateCondition(ConstraintCondition condition) {
+        return EplQueryHelper.toEplCondition(new ConstraintCondition(condition.param(),
+                EplQueryHelper.negateOperator(condition.operator()), condition.value(), condition.timer()));
     }
 
-    protected void addConstraintStatement(String name, String eplId, StatementType eplType, String eplStatement) {
-        constraintService.addConstraintStatement(name, eplId, eplType, eplStatement);
+    /**
+     * EPL expression that holds when the GenericEvent bound to the alias is the given event and meets its condition.
+     */
+    protected String eventMatch(String alias, Event event, ConstraintCondition condition) {
+        String match = "%s.eventType = '%s'".formatted(alias, event.name());
+        return condition == null ? match : match + " AND " + EplQueryHelper.toEplCondition(condition, alias + ".");
+    }
+
+    /**
+     * Deploys the query as statement "constraint_type", numbered when the constraint already has one of that type.
+     */
+    protected EPStatement deploy(Constraint constraint, String query, StatementType type) {
+        long sameType = constraint.getEplStatements().stream().filter(s -> s.type() == type).count();
+        String statementName = constraint.getName() + "_" + type.name().toLowerCase() + (sameType == 0 ? "" : "_" + (sameType + 1));
+        EPStatement statement = esperService.deployStatements(statementName, query);
+        constraint.getEplStatements().add(new EplStatement(statement.getDeploymentId(), query, type));
+        return statement;
+    }
+
+    /**
+     * Deploys the query; each match sets the constraint status that belongs to the statement type.
+     */
+    protected void deploy(Constraint constraint, String query, StatementType type, boolean removeOnUpdate) {
+        ConstraintStatus status = switch (type) {
+            case FULFILLMENT -> ConstraintStatus.FULFILLED;
+            case TEMPORARY_VIOLATION -> ConstraintStatus.TEMPORARY_VIOLATION;
+            case PERMANENT_VIOLATION -> ConstraintStatus.PERMANENT_VIOLATION;
+            default -> throw new IllegalArgumentException("No status for statement type: " + type);
+        };
+        deploy(constraint, query, type)
+                .addListener(new GenericStatusUpdateListener(constraint, status, removeOnUpdate, esperService, type));
     }
 }

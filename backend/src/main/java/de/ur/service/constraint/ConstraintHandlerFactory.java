@@ -1,6 +1,6 @@
 package de.ur.service.constraint;
 
-import de.ur.dao.ConstraintType;
+import de.ur.model.ConstraintType;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;

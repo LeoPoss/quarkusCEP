@@ -1,6 +1,7 @@
 package de.ur.dto;
 
-import de.ur.dao.CorrelationCondition;
+import de.ur.model.ConstraintCondition;
+import de.ur.model.CorrelationCondition;
 
 public record ConstraintRequest(
         String name,
@@ -9,8 +10,8 @@ public record ConstraintRequest(
         Long timer,
         String activationEventType,
         String targetEventType,
-        ConditionRequest targetCondition,
-        ConditionRequest activationCondition,
+        ConstraintCondition targetCondition,
+        ConstraintCondition activationCondition,
         CorrelationCondition correlationCondition,
         Boolean autoExecute,
         String autoExecutePayload

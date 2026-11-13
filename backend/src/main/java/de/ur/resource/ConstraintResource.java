@@ -1,16 +1,15 @@
 package de.ur.resource;
 
-import de.ur.dao.ConstraintStatus;
-import de.ur.dao.ConstraintType;
+import de.ur.model.ConstraintType;
 import de.ur.dto.ConstraintRequest;
 import de.ur.service.ConstraintService;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriBuilder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-import java.net.URI;
 
 @Path("/constraints")
 @Produces(MediaType.APPLICATION_JSON)
@@ -29,36 +28,23 @@ public class ConstraintResource {
     @Path("/{type}")
     public Response createConstraint(@PathParam("type") String type, ConstraintRequest request) {
         ConstraintType constraintType = parseConstraintType(type);
-        if (constraintType == null) {
-            return Response.status(Response.Status.BAD_REQUEST)
-                    .entity("Unknown constraint type: " + type)
-                    .build();
-        }
-
-        ConstraintStatus initialStatus = constraintType == ConstraintType.EXISTENCE
-                ? ConstraintStatus.TEMPORARY_VIOLATION
-                : ConstraintStatus.INIT;
+        validate(request);
 
         log.info("Creating {} constraint: {}", type, request);
-        log.info("autoExecute raw value: {} (class: {})", request.autoExecute(), request.autoExecute() != null ? request.autoExecute().getClass().getName() : "null");
-        boolean autoExec = request.autoExecute() != null && request.autoExecute();
-        log.info("autoExecute resolved to: {}", autoExec);
-        constraintService.setupConstraint(
-                        constraintType,
-                        request.name(),
-                        request.timer(),
-                        request.activationEvent(),
-                        request.activationCondition(),
-                        request.targetEvent(),
-                        request.targetCondition(),
-                        request.correlationCondition(),
-                        initialStatus,
-                        request.activationEventType(),
-                        request.targetEventType(),
-                        autoExec,
-                        request.autoExecutePayload()
-                );
-        return Response.created(URI.create(request.name())).build();
+        constraintService.setupConstraint(constraintType, request);
+        return Response.created(UriBuilder.fromPath("constraints").path(request.name()).build()).build();
+    }
+
+    private static void validate(ConstraintRequest request) {
+        if (request == null || request.name() == null || request.name().isBlank()) {
+            throw new IllegalArgumentException("name is required");
+        }
+        // These values are embedded in EPL string literals
+        for (String value : new String[]{request.name(), request.activationEvent(), request.targetEvent()}) {
+            if (value != null && value.matches("(?s).*['\\\\\\p{Cntrl}].*")) {
+                throw new IllegalArgumentException("name and event names must not contain quotes, backslashes or control characters");
+            }
+        }
     }
 
     private static ConstraintType parseConstraintType(String type) {
@@ -74,7 +60,7 @@ public class ConstraintResource {
             case "chainprecedence" -> ConstraintType.CHAIN_PRECEDENCE;
             case "notresponse" -> ConstraintType.NOT_RESPONSE;
             case "notprecedence" -> ConstraintType.NOT_PRECEDENCE;
-            default -> null;
+            default -> throw new IllegalArgumentException("Unknown constraint type: " + type);
         };
     }
 }
