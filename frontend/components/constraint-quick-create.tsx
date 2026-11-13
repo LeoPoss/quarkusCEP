@@ -42,6 +42,9 @@ export default function ConstraintQuickCreate() {
     const [tgtValue, setTgtValue] = useState("");
     const [actTimer, setActTimer] = useState("");
     const [tgtTimer, setTgtTimer] = useState("");
+    const [corrActParam, setCorrActParam] = useState("");
+    const [corrOperator, setCorrOperator] = useState<string | null>(null);
+    const [corrTgtParam, setCorrTgtParam] = useState("");
     const [autoExecute, setAutoExecute] = useState(false);
     const [autoExecutePayload, setAutoExecutePayload] = useState("");
 
@@ -107,12 +110,19 @@ export default function ConstraintQuickCreate() {
                 payload.activationCondition = cond;
             }
         }
-        if (tgtParam.trim() && tgtOperator && tgtValue.trim()) {
+        if (!isSingleEvent && tgtParam.trim() && tgtOperator && tgtValue.trim()) {
             payload.targetCondition = {
                 param: tgtParam.trim(),
                 operator: tgtOperator,
                 value: tgtValue.trim(),
                 timer: tgtTimer ? parseInt(tgtTimer, 10) : undefined,
+            };
+        }
+        if (!isSingleEvent && corrActParam.trim() && corrOperator && corrTgtParam.trim()) {
+            payload.correlationCondition = {
+                activationParam: corrActParam.trim(),
+                operator: corrOperator,
+                targetParam: corrTgtParam.trim(),
             };
         }
 
@@ -356,15 +366,21 @@ export default function ConstraintQuickCreate() {
                                 const fmtCond = (p: string, op: string | null, v: string) =>
                                     p && op && v ? `[${p} ${op} ${v}]` : "";
                                 const fmtETimer = (t: string) => t ? `[0,${t}]` : "";
-                                const act = `${activationEvent}${fmtCond(actParam, actOperator, actValue)}${fmtETimer(actTimer)}`;
+                                const actInner = `${activationEvent}${fmtCond(actParam, actOperator, actValue)}${fmtETimer(actTimer)}`;
+                                const act = activationEventType === "task" ? `dis(${actInner})` : actInner;
 
                                 if (singleEventConstraints.includes(constraintType)) {
                                     return `${type}${ct}(${act})`;
                                 }
                                 const tgtName = targetEvent || "?";
-                                const tgtPrefix = autoExecute ? "auto(" : "dis(";
-                                const tgt = `${tgtPrefix}${tgtName}${fmtCond(tgtParam, tgtOperator, tgtValue)}${fmtETimer(tgtTimer)})`;
-                                return `${type}${ct}(${act}, ${tgt})`;
+                                const tgtInner = `${tgtName}${fmtCond(tgtParam, tgtOperator, tgtValue)}${fmtETimer(tgtTimer)}`;
+                                const tgt = targetEventType === "task"
+                                    ? `${autoExecute ? "auto" : "dis"}(${tgtInner})`
+                                    : tgtInner;
+                                const corr = corrActParam && corrOperator && corrTgtParam
+                                    ? ` [a.${corrActParam} ${corrOperator} b.${corrTgtParam}]`
+                                    : "";
+                                return `${type}${ct}(${act}, ${tgt})${corr}`;
                             })()}
                         </div>
                     )}
@@ -372,7 +388,7 @@ export default function ConstraintQuickCreate() {
                     {showConditions && (
                         <div className="space-y-2 p-3 bg-default-50 rounded-lg">
                             <div className="flex gap-1 items-center">
-                                <span className="text-default-400 font-mono text-xs w-24 shrink-0">Activation</span>
+                                <span className="text-default-400 font-mono text-xs w-24 shrink-0">{needsTarget ? "Activation" : "Event"}</span>
                                 <Input variant="secondary" placeholder="param" value={actParam} onChange={(e) => setActParam(e.target.value)} className="flex-1 min-w-0" />
                                 <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={actOperator} onSelectionChange={(k) => setActOperator(k as string)}>
                                     <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
@@ -382,16 +398,27 @@ export default function ConstraintQuickCreate() {
                                 <Input variant="secondary" placeholder="time (s)" value={actTimer} onChange={(e) => setActTimer(e.target.value)} type="number" className="w-24 shrink-0" />
                             </div>
                             {needsTarget && (
-                                <div className="flex gap-1 items-center">
-                                    <span className="text-default-400 font-mono text-xs w-24 shrink-0">Target</span>
-                                    <Input variant="secondary" placeholder="param" value={tgtParam} onChange={(e) => setTgtParam(e.target.value)} className="flex-1 min-w-0" />
-                                    <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={tgtOperator} onSelectionChange={(k) => setTgtOperator(k as string)}>
-                                        <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-                                        <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
-                                    </Select>
-                                    <Input variant="secondary" placeholder="val" value={tgtValue} onChange={(e) => setTgtValue(e.target.value)} className="w-16 shrink-0" />
-                                    <Input variant="secondary" placeholder="time (s)" value={tgtTimer} onChange={(e) => setTgtTimer(e.target.value)} type="number" className="w-24 shrink-0" />
-                                </div>
+                                <>
+                                    <div className="flex gap-1 items-center">
+                                        <span className="text-default-400 font-mono text-xs w-24 shrink-0">Target</span>
+                                        <Input variant="secondary" placeholder="param" value={tgtParam} onChange={(e) => setTgtParam(e.target.value)} className="flex-1 min-w-0" />
+                                        <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={tgtOperator} onSelectionChange={(k) => setTgtOperator(k as string)}>
+                                            <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+                                            <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
+                                        </Select>
+                                        <Input variant="secondary" placeholder="val" value={tgtValue} onChange={(e) => setTgtValue(e.target.value)} className="w-16 shrink-0" />
+                                        <Input variant="secondary" placeholder="time (s)" value={tgtTimer} onChange={(e) => setTgtTimer(e.target.value)} type="number" className="w-24 shrink-0" />
+                                    </div>
+                                    <div className="flex gap-1 items-center">
+                                        <span className="text-default-400 font-mono text-xs w-24 shrink-0">Correlation</span>
+                                        <Input variant="secondary" placeholder="act param" value={corrActParam} onChange={(e) => setCorrActParam(e.target.value)} className="flex-1 min-w-0" />
+                                        <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={corrOperator} onSelectionChange={(k) => setCorrOperator(k as string)}>
+                                            <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+                                            <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
+                                        </Select>
+                                        <Input variant="secondary" placeholder="tgt param" value={corrTgtParam} onChange={(e) => setCorrTgtParam(e.target.value)} className="flex-1 min-w-0" />
+                                    </div>
+                                </>
                             )}
                         </div>
                     )}

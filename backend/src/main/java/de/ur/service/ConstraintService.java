@@ -1,6 +1,6 @@
 package de.ur.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import de.ur.model.*;
 import de.ur.dto.ConstraintRequest;
 import de.ur.service.constraint.ConstraintHandler;

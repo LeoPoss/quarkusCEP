@@ -2,8 +2,8 @@
 
 import { Card, ScrollShadow, Spinner } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
-import { Terminal } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
+import { formatTimeStr } from "@/lib/format-time";
 
 interface ExecutionLog {
     timestamp: number;
@@ -35,11 +35,7 @@ export default function ExecutionLogs() {
                             </div>
                         ) : logs.length > 0 ? (
                             logs.map((log, i) => {
-                                const timeStr = new Date(log.timestamp).toLocaleTimeString("de-DE", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                    second: "2-digit",
-                                });
+                                const timeStr = formatTimeStr(log.timestamp);
                                 return (
                                     <div key={i} className="leading-normal flex gap-2 text-[11px]">
                                         <span className="text-zinc-500 shrink-0 select-none">[{timeStr}]</span>

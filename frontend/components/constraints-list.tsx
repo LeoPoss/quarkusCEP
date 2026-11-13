@@ -7,11 +7,8 @@ import {
 } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import React from "react";
-import { useTheme } from "next-themes";
-import ShikiHighlighter from "react-shiki";
 import { api } from "@/lib/api";
-
-import eql from "../langs/eql.tmLanguage.json";
+import { EplHighlighter } from "@/components/epl-highlighter";
 import {
     CheckCircle,
     Warning,
@@ -29,6 +26,8 @@ export interface Constraint {
     targetEvent?: { name: string; type: string };
     activationCondition?: { param: string; operator: string; value: string; timer?: number };
     targetCondition?: { param: string; operator: string; value: string; timer?: number };
+    correlationCondition?: { activationParam: string; operator: string; targetParam: string };
+    autoExecute?: boolean;
     eplStatements?: { deploymentId: string; statement: string; type: string }[];
 }
 
@@ -49,8 +48,6 @@ export default function ConstraintsList() {
         queryFn: fetchConstraints,
         refetchInterval: 1000,
     });
-
-    const { resolvedTheme } = useTheme();
 
     if (isLoading) {
         return (
@@ -120,13 +117,7 @@ export default function ConstraintsList() {
                                                         {c.eplStatements.map((s, i) => (
                                                             <div key={i}>
                                                                 <div className="text-[9px] text-default-400 mb-0.5 font-mono ">{s.type}</div>
-                                                                <ShikiHighlighter
-                                                                    className="text-[10px] border border-divider rounded overflow-x-auto"
-                                                                    language={eql as any}
-                                                                    theme={resolvedTheme === "dark" ? "material-theme-darker" : "material-theme-lighter"}
-                                                                >
-                                                                    {s.statement.trim()}
-                                                                </ShikiHighlighter>
+                                                                <EplHighlighter code={s.statement} />
                                                             </div>
                                                         ))}
                                                     </div>
@@ -154,7 +145,8 @@ function formatConstraintDisplay(c?: Constraint): React.ReactNode {
     const formatEvent = (
         evtName?: string,
         evtType?: string,
-        cond?: { param: string; operator: string; value: string; timer?: number }
+        cond?: { param: string; operator: string; value: string; timer?: number },
+        isAuto?: boolean
     ) => {
         if (!evtName) return <span className="text-default-400">?</span>;
 
@@ -176,7 +168,7 @@ function formatConstraintDisplay(c?: Constraint): React.ReactNode {
         if (isTask) {
             return (
                 <span className="font-mono">
-                    dis({name}{condition}){timer}
+                    {isAuto ? "auto" : "dis"}({name}{condition}){timer}
                 </span>
             )
         }
@@ -191,7 +183,7 @@ function formatConstraintDisplay(c?: Constraint): React.ReactNode {
     };
 
     const partA = formatEvent(c.activationEvent?.name, c.activationEvent?.type, c.activationCondition);
-    const partB = formatEvent(c.targetEvent?.name, c.targetEvent?.type, c.targetCondition);
+    const partB = formatEvent(c.targetEvent?.name, c.targetEvent?.type, c.targetCondition, c.autoExecute);
 
     // Parse top-level timer if needed, though user example focused on event timer.
     // Assuming top-level timer is handled similarly if it exists logic, but following user example style primarily.
@@ -210,9 +202,16 @@ function formatConstraintDisplay(c?: Constraint): React.ReactNode {
         );
     }
 
+    const corr = c.correlationCondition;
+    const correlation = (corr?.activationParam && corr?.operator && corr?.targetParam) ? (
+        <span className="text-default-600 dark:text-default-400 ml-1">
+            [a.{corr.activationParam} {corr.operator} b.{corr.targetParam}]
+        </span>
+    ) : null;
+
     return (
         <span>
-            {type}{constraintTimer}({partA}, {partB})
+            {type}{constraintTimer}({partA}, {partB}){correlation}
         </span>
     );
 }

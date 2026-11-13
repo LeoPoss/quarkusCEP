@@ -420,13 +420,54 @@ class ConstraintFlowTest {
         assertStatus("notresponse", "PERMANENT_VIOLATION");
         assertStatus("alternateresponse", "FULFILLED");
 
-        // Precedence: an activation of another instance does not count
+        // Precedence, ChainPrecedence, and NotPrecedence: an activation of another instance does not count
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
         createConstraint("precedence", "precedence", correlation);
+        createConstraint("chainprecedence", "chainprecedence", correlation);
+        createConstraint("notprecedence", "notprecedence", correlation);
         sendEvent("A", "1");
         sendEvent("B", "2");
         Thread.sleep(150);
         assertStatus("precedence", "PERMANENT_VIOLATION");
+        assertStatus("chainprecedence", "PERMANENT_VIOLATION");
+        assertStatus("notprecedence", "FULFILLED");
+
+        // Matching instance IDs satisfy ChainPrecedence and violate NotPrecedence
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("chainprecedence_ok", "chainprecedence", correlation);
+        createConstraint("notprecedence_viol", "notprecedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        assertStatus("chainprecedence_ok", "FULFILLED");
+        assertStatus("notprecedence_viol", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void autoExecuteJsonPayloadInterpolationAndResetCancellation() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("auto_json", "response", Map.of(
+                "autoExecute", true,
+                "autoExecutePayload", "{\"orderId\":\"${id}\",\"ts\":\"${timestamp}\"}",
+                "targetCondition", Map.of("param", "verified", "operator", "=", "value", "true")
+        ));
+
+        // 1. Trigger auto-execute and verify JSON interpolation + targetCondition injection
+        sendEvent("A", "42");
+        Thread.sleep(2400);
+        assertStatus("auto_json", "FULFILLED");
+        given().get("/esper/trace").then()
+                .body("eventType", contains("A", "B"))
+                .body("[1].payload.orderId", is("42"))
+                .body("[1].payload.verified", is("true"))
+                .body("[1].payload.source", is("autoexecute"))
+                .body("[1].payload.ts", notNullValue());
+
+        // 2. Trigger another auto-execute and immediately reset: in-flight scheduled task must be cancelled
+        sendEvent("A", "99");
+        Thread.sleep(200);
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        Thread.sleep(2200);
+        given().get("/esper/trace").then().body("size()", is(0));
     }
 
     @Test

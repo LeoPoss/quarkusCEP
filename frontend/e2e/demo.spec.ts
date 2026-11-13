@@ -7,7 +7,7 @@ type Constraint = {
     name: string;
     activation: string;
     activationType?: "Sig" | "Tsk";
-    target: string;
+    target?: string;
     condition?: { param: string; op: string; value: string };
 };
 
@@ -17,9 +17,12 @@ async function createConstraint(page: Page, c: Constraint) {
     await form.getByRole("button").first().click();
     await page.getByRole("option", { name: c.type, exact: true }).click();
     await form.getByPlaceholder("Name").fill(c.name);
-    await form.getByPlaceholder("Activation").fill(c.activation);
+    const actInput = c.target ? form.getByPlaceholder("Activation") : form.getByPlaceholder("Event");
+    await actInput.fill(c.activation);
     await form.getByRole("radio", { name: c.activationType ?? "Tsk" }).first().click();
-    await form.getByPlaceholder("Target").fill(c.target);
+    if (c.target) {
+        await form.getByPlaceholder("Target").fill(c.target);
+    }
 
     if (c.condition) {
         await form.getByText("Conditions").click();
@@ -96,6 +99,43 @@ test("order fulfilment process instance", async ({ page }) => {
     await completeTask(page, "Restart");
     await expectConstraintStatus(page, "InspectBeforeShip", "FULFILLED");
     await expectConstraintStatus(page, "CoolBeforeRestart", "FULFILLED");
+    await expect
+        .poll(async () => (await (await page.request.get(`${API}/analysis/finishability`)).json()).canFinish)
+        .toBe(true);
+});
+
+test("extended declare templates and multi-cycle alternation", async ({ page }) => {
+    await page.request.post(`${API}/esper/reset`);
+    await page.goto("/");
+
+    await createConstraint(page, { type: "Existence", name: "AuditRequired", activation: "Audit" });
+    await createConstraint(page, { type: "AlternateResponse", name: "AltReqApprove", activation: "Request", target: "Approve" });
+    await createConstraint(page, { type: "ChainPrecedence", name: "ChainApproveDeploy", activation: "Approve", target: "Deploy" });
+    await createConstraint(page, { type: "NotPrecedence", name: "NoCancelAfterDeploy", activation: "Deploy", target: "Cancel" });
+
+    // Cycle 1: Request -> Request is blocked by AlternateResponse until Approve runs
+    await expect(taskRow(page, "Deploy")).toContainText("BLOCKED");
+    await completeTask(page, "Request");
+    await expectConstraintStatus(page, "AltReqApprove", "TEMPORARY_VIOLATION");
+    await expect(taskRow(page, "Request")).toContainText("BLOCKED");
+
+    await completeTask(page, "Approve");
+    await expectConstraintStatus(page, "AltReqApprove", "FULFILLED");
+    await expect(taskRow(page, "Deploy")).toContainText("READY");
+
+    // Deploy immediately after Approve satisfies ChainPrecedence, and blocks Cancel via NotPrecedence
+    await completeTask(page, "Deploy");
+    await expectConstraintStatus(page, "ChainApproveDeploy", "FULFILLED");
+    await expect(taskRow(page, "Cancel")).toContainText("BLOCKED");
+
+    // Cycle 2: Request -> Approve again, plus Audit to fulfill Existence
+    await completeTask(page, "Request");
+    await expectConstraintStatus(page, "AltReqApprove", "TEMPORARY_VIOLATION");
+    await completeTask(page, "Approve");
+    await expectConstraintStatus(page, "AltReqApprove", "FULFILLED");
+    await completeTask(page, "Audit");
+    await expectConstraintStatus(page, "AuditRequired", "FULFILLED");
+
     await expect
         .poll(async () => (await (await page.request.get(`${API}/analysis/finishability`)).json()).canFinish)
         .toBe(true);

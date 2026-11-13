@@ -20,18 +20,8 @@ interface TaskAnalysis {
     violatedBy?: string[];
 }
 
-interface TraceEvent {
-    eventType: string;
-    payload?: Record<string, string>;
-    timestamp: number;
-}
-
 const fetchTasks = async (): Promise<TaskAnalysis[]> => {
     return await api.get("analysis/allowed-tasks").json();
-};
-
-const fetchTrace = async (): Promise<TraceEvent[]> => {
-    return await api.get("esper/trace").json();
 };
 
 export default function TaskList() {
@@ -45,15 +35,6 @@ export default function TaskList() {
     } = useQuery<TaskAnalysis[]>({
         queryKey: ["analysis", "allowed-tasks"],
         queryFn: fetchTasks,
-        refetchInterval: 1000,
-    });
-
-    const {
-        data: trace = [],
-        isLoading: loadingTrace,
-    } = useQuery<TraceEvent[]>({
-        queryKey: ["esper", "trace"],
-        queryFn: fetchTrace,
         refetchInterval: 1000,
     });
 
@@ -90,9 +71,7 @@ export default function TaskList() {
         executeTaskMutation.mutate({ taskName, payload });
     };
 
-    const isLoading = loadingTasks || loadingTrace;
-
-    if (isLoading) {
+    if (loadingTasks) {
         return (
             <Card className="h-full">
                 <Card.Content className="flex justify-center py-8">

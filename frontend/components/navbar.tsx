@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Link } from "@heroui/react";
 import NextLink from "next/link";
 import clsx from "clsx";
 

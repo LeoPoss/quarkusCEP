@@ -3,11 +3,10 @@
 import { Accordion, Card, Chip, ScrollShadow, Tooltip } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useTheme } from "next-themes";
-import ShikiHighlighter from "react-shiki";
 import { CheckCircle, Lightning, Warning } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
-import eql from "../langs/eql.tmLanguage.json";
+import { EplHighlighter } from "@/components/epl-highlighter";
+import { formatTimeStr, normalizeTimestamp } from "@/lib/format-time";
 
 interface TraceEvent {
     eventType: string;
@@ -30,6 +29,7 @@ interface Constraint {
     targetEvent?: { name: string; type: string };
     activationCondition?: { param: string; operator: string; value: string; timer?: number };
     targetCondition?: { param: string; operator: string; value: string; timer?: number };
+    correlationCondition?: { activationParam: string; operator: string; targetParam: string };
     eplStatements?: EplStatement[];
     autoExecute?: boolean;
 }
@@ -47,7 +47,6 @@ const statusColor: Record<string, "success" | "warning" | "danger" | "default"> 
 };
 
 export default function ArchitectureFlow() {
-    const { resolvedTheme } = useTheme();
     const [signalChanges, setSignalChanges] = useState<Array<{name: string; payload: Record<string, string>; timestamp: number}>>([]);
     const prevSignalStates = useRef<Record<string, Record<string, string>>>({});
 
@@ -95,8 +94,8 @@ export default function ArchitectureFlow() {
     }, [signalStates]);
 
     const feed = [
-        ...trace.map((e) => ({ type: 'task' as const, name: e.eventType, payload: e.payload, timestamp: e.timestamp, id: `task-${e.eventType}-${JSON.stringify(e.payload ?? {})}-${e.timestamp}` })),
-        ...signalChanges.map((s) => ({ type: 'signal' as const, name: s.name, payload: s.payload, timestamp: s.timestamp, id: `sig-${s.name}-${JSON.stringify(s.payload)}-${s.timestamp}` })),
+        ...trace.map((e) => ({ type: 'task' as const, name: e.eventType, payload: e.payload, timestamp: normalizeTimestamp(e.timestamp), id: `task-${e.eventType}-${JSON.stringify(e.payload ?? {})}-${e.timestamp}` })),
+        ...signalChanges.map((s) => ({ type: 'signal' as const, name: s.name, payload: s.payload, timestamp: normalizeTimestamp(s.timestamp), id: `sig-${s.name}-${JSON.stringify(s.payload)}-${s.timestamp}` })),
     ].sort((a, b) => b.timestamp - a.timestamp);
     const fulfilledCount = constraints.filter((c) => c.status === "FULFILLED").length;
     const violatedCount = constraints.filter((c) => c.status === "PERMANENT_VIOLATION").length;
@@ -125,7 +124,7 @@ export default function ArchitectureFlow() {
                                         const isTask = ev.type === 'task';
                                         const isTrigger = isTask && ev.payload?.["source"] === "autoexecute";
                                         const hasPayload = ev.payload && Object.keys(ev.payload).length > 0;
-                                        const timeStr = new Date(ev.timestamp).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                                        const timeStr = formatTimeStr(ev.timestamp);
                                         return (
                                             <div key={ev.id} className="flex items-start py-0.5 pl-1">
                                                 <div className={`w-1.5 h-1.5 rounded-full ring-2 ring-background z-10 shrink-0 mt-1 ${
@@ -202,13 +201,10 @@ export default function ArchitectureFlow() {
                                                             {c.eplStatements.map((s, i) => (
                                                                 <div key={i}>
                                                                     <div className="text-[8px] text-default-400 mb-0.5 font-mono ">{s.type}</div>
-                                                                    <ShikiHighlighter
+                                                                    <EplHighlighter
+                                                                        code={s.statement}
                                                                         className="text-[9px] border border-divider rounded overflow-x-auto"
-                                                                        language={eql as any}
-                                                                        theme={resolvedTheme === "dark" ? "material-theme-darker" : "material-theme-lighter"}
-                                                                    >
-                                                                        {s.statement.trim()}
-                                                                    </ShikiHighlighter>
+                                                                    />
                                                                 </div>
                                                             ))}
                                                         </div>
@@ -363,5 +359,9 @@ function mpDeclareFormula(type: string, c?: Constraint): string {
         return `${type}${constraintTimer}(${c.targetEvent?.name ? evtB : evtA})`;
     }
     const constraintTimer = c.withinPeriod ? `[0,${c.withinPeriod}]` : "";
-    return `${type}${constraintTimer}(${evtA}, ${evtB})`;
+    const corr = c.correlationCondition;
+    const corrStr = corr?.activationParam && corr?.operator && corr?.targetParam
+        ? ` [a.${corr.activationParam} ${corr.operator} b.${corr.targetParam}]`
+        : "";
+    return `${type}${constraintTimer}(${evtA}, ${evtB})${corrStr}`;
 }

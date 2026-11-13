@@ -3,6 +3,7 @@
 import { Card, Spinner } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { formatTimeStr, normalizeTimestamp } from "@/lib/format-time";
 
 interface TraceEvent {
     eventType: string;
@@ -56,11 +57,11 @@ export default function TraceViewer() {
                 ) : (
                     <div className="h-48 overflow-y-auto text-xs">
                         {[...trace]
-                            .sort((a, b) => b.timestamp - a.timestamp)
+                            .sort((a, b) => normalizeTimestamp(b.timestamp) - normalizeTimestamp(a.timestamp))
                             .map((event, index, sorted) => {
                                 const hasPayload = event.payload && Object.keys(event.payload).length > 0;
                                 const isLast = index === sorted.length - 1;
-                                const timeStr = new Date(event.timestamp).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                                const timeStr = formatTimeStr(event.timestamp);
                                 return (
                                     <div key={`${event.eventType}-${event.timestamp}`} className="flex gap-3 px-4">
                                         {/* Timeline column */}
