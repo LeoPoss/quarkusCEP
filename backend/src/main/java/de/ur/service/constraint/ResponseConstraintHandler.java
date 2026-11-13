@@ -3,7 +3,6 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import de.ur.service.EplQueryHelper;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -18,12 +17,8 @@ public class ResponseConstraintHandler extends BaseConstraintHandler {
         String name = constraint.getName();
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s')]
-                """.formatted(name, name);
-
-        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
-        }
+                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
+                """.formatted(name, name, targetCorrelation(constraint));
 
         deploy(constraint, query, StatementType.FULFILLMENT, false);
     }
@@ -48,10 +43,10 @@ public class ResponseConstraintHandler extends BaseConstraintHandler {
                             INSERT INTO constraintStatus
                             SELECT '%s' as name, 'PERMANENT_VIOLATION' as type, a.timestamp as timestamp
                             FROM PATTERN [
-                                a=constraintStatus(type='ACTIVATION', name='%s')
-                                                        -> (timer:interval(%d sec) and not b=constraintStatus(type='TARGET', name='%s'))
+                                every a=constraintStatus(type='ACTIVATION', name='%s')
+                                                        -> (timer:interval(%d sec) and not b=constraintStatus(type='TARGET', name='%s'%s))
                             ]
-                    """.formatted(name, name, constraint.getWithinPeriod(), name);
+                    """.formatted(name, name, constraint.getWithinPeriod(), name, targetCorrelation(constraint));
 
 
             deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);

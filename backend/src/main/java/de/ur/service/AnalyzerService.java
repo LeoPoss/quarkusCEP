@@ -365,7 +365,13 @@ public class AnalyzerService {
         @Override
         public boolean lastTaskIsActivation() {
             Event act = constraint.getActivationEvent();
-            if (act == null || trace.isEmpty()) {
+            if (act == null) {
+                return false;
+            }
+            if (act.type() == Event.EventType.SIGNAL) {
+                return activationSeen();
+            }
+            if (trace.isEmpty()) {
                 return false;
             }
             TraceEvent last = trace.getLast();

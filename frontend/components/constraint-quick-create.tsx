@@ -95,12 +95,17 @@ export default function ConstraintQuickCreate() {
         };
 
         if (actParam.trim() && actOperator && actValue.trim()) {
-            payload.activationCondition = {
+            const cond = {
                 param: actParam.trim(),
                 operator: actOperator,
                 value: actValue.trim(),
                 timer: actTimer ? parseInt(actTimer, 10) : undefined,
             };
+            if (isSingleEvent) {
+                payload.targetCondition = cond;
+            } else {
+                payload.activationCondition = cond;
+            }
         }
         if (tgtParam.trim() && tgtOperator && tgtValue.trim()) {
             payload.targetCondition = {
@@ -246,13 +251,18 @@ export default function ConstraintQuickCreate() {
                                     <ListBox.Section>
                                         <Header>Relation</Header>
                                         <ListBox.Item id="response">Response</ListBox.Item>
+                                        <ListBox.Item id="alternateresponse">AlternateResponse</ListBox.Item>
+                                        <ListBox.Item id="chainresponse">ChainResponse</ListBox.Item>
                                         <ListBox.Item id="precedence">Precedence</ListBox.Item>
+                                        <ListBox.Item id="alternateprecedence">AlternatePrecedence</ListBox.Item>
+                                        <ListBox.Item id="chainprecedence">ChainPrecedence</ListBox.Item>
                                         <ListBox.Item id="respondedexistence">RespondedExist</ListBox.Item>
                                     </ListBox.Section>
                                     <Separator />
                                     <ListBox.Section>
                                         <Header>Negative</Header>
                                         <ListBox.Item id="notresponse">NotResponse</ListBox.Item>
+                                        <ListBox.Item id="notprecedence">NotPrecedence</ListBox.Item>
                                     </ListBox.Section>
                                 </ListBox>
                             </Select.Popover>

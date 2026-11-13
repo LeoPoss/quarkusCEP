@@ -3,7 +3,6 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import de.ur.service.EplQueryHelper;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -21,14 +20,10 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
                 FROM pattern [
                     every (
                         b=constraintStatus(type='TARGET', name='%1$s')
-                        -> a=constraintStatus(type='ACTIVATION', name='%1$s')
+                        -> a=constraintStatus(type='ACTIVATION', name='%1$s'%2$s)
                     )
                 ]
-                """.formatted(name);
-
-        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
-        }
+                """.formatted(name, activationCorrelation(constraint, "b"));
 
         deploy(constraint, query, StatementType.FULFILLMENT, true);
 
@@ -38,13 +33,9 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM pattern [
                     every a=constraintStatus(type='ACTIVATION', name='%1$s')
-                    -> b=constraintStatus(type='TARGET', name='%1$s')
+                    -> b=constraintStatus(type='TARGET', name='%1$s'%2$s)
                 ]
-                """.formatted(name);
-
-        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
-            query2 = appendCondition(query2, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
-        }
+                """.formatted(name, targetCorrelation(constraint));
 
         deploy(constraint, query2, StatementType.FULFILLMENT, true);
     }

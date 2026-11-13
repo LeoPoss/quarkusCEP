@@ -3,7 +3,6 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import de.ur.service.EplQueryHelper;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -18,12 +17,8 @@ public class AlternatePrecedenceConstraintHandler extends BaseConstraintHandler 
         String name = constraint.getName();
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s')]
-                """.formatted(name, name);
-
-        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
-        }
+                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
+                """.formatted(name, name, targetCorrelation(constraint));
 
         deploy(constraint, query, StatementType.FULFILLMENT, false);
     }
@@ -44,7 +39,8 @@ public class AlternatePrecedenceConstraintHandler extends BaseConstraintHandler 
     public void createPermanentViolationQuery(Constraint constraint) {
         String name = constraint.getName();
         // Target without an activation since the previous target
-        // ponytail: correlation ignored here, add filters on the correlated params when alternate templates need it
+        // ponytail: correlation ignored here; "no activation since the previous target of the same instance"
+        // looks backward, which a pattern cannot do per instance. Needs a named window when required.
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM PATTERN [every c=constraintStatus(type='TARGET', name='%1$s') -> (b=constraintStatus(type='TARGET', name='%1$s') and not constraintStatus(type='ACTIVATION', name='%1$s'))]

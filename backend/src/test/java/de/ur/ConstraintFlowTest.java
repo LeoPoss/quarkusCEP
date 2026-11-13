@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,10 +24,17 @@ import java.util.stream.Collectors;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Part 1B: DECLARE process semantics, analyzer-vs-Esper agreement, hierarchy subsumption,
+ * composite constraint models, finishability, and correlation/lifecycle flows.
+ */
 @QuarkusTest
 class ConstraintFlowTest {
     private static final List<String> TASKS = List.of("A", "B", "C");
@@ -39,34 +47,39 @@ class ConstraintFlowTest {
     TraceService traceService;
 
     /**
-     * Replays every trace of length 3 over the tasks A, B, C against all templates on (A, B).
-     * A task is reported unsafe by the analyzer exactly when sending it makes Esper report PERMANENT_VIOLATION.
+     * Replays every trace of length 3 over the tasks A, B, C, plus multi-cycle traces of length 4,
+     * against all templates on (A, B). A task is reported unsafe by the analyzer exactly when
+     * sending it makes Esper report PERMANENT_VIOLATION.
      */
     @Test
-    void analyzerAgreesWithEsper() throws InterruptedException {
+    void analyzerAgreesWithEsper() {
         List<String> mismatches = new ArrayList<>();
         for (String first : TASKS) {
             for (String second : TASKS) {
                 for (String third : TASKS) {
-                    // PRECEDENCE reports its violation one second late, keep it out of the fast grid
-                    replay(List.of(first, second, third), 0, mismatches, ConstraintType.PRECEDENCE);
+                    replay(List.of(first, second, third), mismatches);
                 }
             }
         }
-        ConstraintType[] allButPrecedence = Arrays.stream(ConstraintType.values())
-                .filter(type -> type != ConstraintType.PRECEDENCE).toArray(ConstraintType[]::new);
-        for (List<String> trace : List.of(List.of("B"), List.of("A", "B"), List.of("C", "B"))) {
-            replay(trace, 1300, mismatches, allButPrecedence);
+        // Length-4 traces covering second-cycle activations and violations after first-cycle fulfillment
+        for (List<String> trace : List.of(
+                List.of("A", "B", "A", "A"),
+                List.of("A", "B", "A", "B"),
+                List.of("A", "B", "A", "C"),
+                List.of("A", "B", "B", "A"),
+                List.of("A", "B", "C", "B"),
+                List.of("B", "A", "B", "A"),
+                List.of("C", "A", "B", "B")
+        )) {
+            replay(trace, mismatches);
         }
         assertTrue(mismatches.isEmpty(), String.join("\n", mismatches));
     }
 
-    private void replay(List<String> trace, long settleMillis, List<String> mismatches, ConstraintType... skipped) throws InterruptedException {
+    private void replay(List<String> trace, List<String> mismatches) {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
         for (ConstraintType type : ConstraintType.values()) {
-            if (!List.of(skipped).contains(type)) {
-                createConstraint(type.name(), type.name().toLowerCase().replace("_", ""), "A", "B");
-            }
+            createConstraint(type.name(), type.name().toLowerCase().replace("_", ""), "A", "B");
         }
         // Makes C a known task
         createConstraint("dummy", "response", "C", "D");
@@ -79,7 +92,6 @@ class ConstraintFlowTest {
 
             given().contentType(ContentType.JSON).body(Map.of("eventType", event))
                     .post("/esper/event").then().statusCode(200);
-            Thread.sleep(settleMillis);
 
             for (var entry : predicted.entrySet()) {
                 boolean violated = constraintService.getConstraints().get(entry.getKey()).getStatus() == ConstraintStatus.PERMANENT_VIOLATION;
@@ -96,10 +108,206 @@ class ConstraintFlowTest {
                 .filter(AllowedTaskResponse::isUnsafe).map(AllowedTaskResponse::task).collect(Collectors.toSet());
     }
 
+    /**
+     * Verifies the standard DECLARE subsumption hierarchy across forward, backward, and negative templates:
+     * - ChainResponse => AlternateResponse => Response => RespondedExistence
+     * - ChainPrecedence => AlternatePrecedence => Precedence
+     * - Violation of a weaker template implies violation of stronger templates in the same family.
+     */
+    @Test
+    void declareSubsumptionHierarchyHolds() {
+        List<List<String>> traces = List.of(
+                List.of("A", "B"),
+                List.of("C", "A", "B", "C"),
+                List.of("A", "B", "A", "B"),
+                List.of("A", "C", "B"),
+                List.of("A", "A", "B"),
+                List.of("B", "A"),
+                List.of("A", "B", "B"),
+                List.of("A", "B", "C", "A", "B")
+        );
+
+        for (List<String> trace : traces) {
+            given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+            for (ConstraintType type : ConstraintType.values()) {
+                if (type != ConstraintType.PRECEDENCE) {
+                    createConstraint(type.name(), type.name().toLowerCase().replace("_", ""), "A", "B");
+                }
+            }
+            createConstraint(ConstraintType.PRECEDENCE.name(), "precedence", "A", "B");
+            createConstraint("dummy", "response", "C", "D");
+
+            for (String ev : trace) {
+                sendEvent(ev);
+            }
+
+            Map<ConstraintType, ConstraintStatus> st = constraintService.getConstraints().values().stream()
+                    .filter(c -> !c.getName().equals("dummy"))
+                    .collect(Collectors.toMap(Constraint::getType, Constraint::getStatus));
+
+            // Forward hierarchy: ChainResponse -> AlternateResponse -> Response -> RespondedExistence
+            if (st.get(ConstraintType.CHAIN_RESPONSE) == ConstraintStatus.FULFILLED) {
+                assertTrue(st.get(ConstraintType.ALTERNATE_RESPONSE) == ConstraintStatus.FULFILLED, "ChainResponse => AlternateResponse on " + trace);
+            }
+            if (st.get(ConstraintType.ALTERNATE_RESPONSE) == ConstraintStatus.FULFILLED) {
+                assertTrue(st.get(ConstraintType.RESPONSE) == ConstraintStatus.FULFILLED, "AlternateResponse => Response on " + trace);
+            }
+            if (st.get(ConstraintType.RESPONSE) == ConstraintStatus.FULFILLED) {
+                assertTrue(st.get(ConstraintType.RESPONDED_EXISTENCE) == ConstraintStatus.FULFILLED, "Response => RespondedExistence on " + trace);
+            }
+
+            // Backward hierarchy: ChainPrecedence -> AlternatePrecedence -> Precedence
+            if (st.get(ConstraintType.CHAIN_PRECEDENCE) == ConstraintStatus.FULFILLED) {
+                assertTrue(st.get(ConstraintType.ALTERNATE_PRECEDENCE) == ConstraintStatus.FULFILLED, "ChainPrecedence => AlternatePrecedence on " + trace);
+            }
+            if (st.get(ConstraintType.ALTERNATE_PRECEDENCE) == ConstraintStatus.FULFILLED) {
+                assertTrue(st.get(ConstraintType.PRECEDENCE) == ConstraintStatus.FULFILLED, "AlternatePrecedence => Precedence on " + trace);
+            }
+            if (st.get(ConstraintType.ALTERNATE_PRECEDENCE) == ConstraintStatus.PERMANENT_VIOLATION) {
+                assertTrue(st.get(ConstraintType.CHAIN_PRECEDENCE) == ConstraintStatus.PERMANENT_VIOLATION, "AlternatePrecedence violation => ChainPrecedence violation on " + trace);
+            }
+        }
+    }
+
+    /**
+     * Tests composite DECLARE patterns formed by combining base templates:
+     * ChainSuccession(A, B) = ChainResponse(A, B) + ChainPrecedence(A, B)
+     * CoExistence(A, B) = RespondedExistence(A, B) + RespondedExistence(B, A)
+     * NotCoExistence(A, B) = NotResponse(A, B) + NotPrecedence(A, B)
+     */
+    @Test
+    void compositeDeclarePatternsEnforceProcessRules() {
+        // 1. ChainSuccession(A, B) with an unrelated task C
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("cr", "chainresponse", "A", "B");
+        createConstraint("cp", "chainprecedence", "A", "B");
+        createConstraint("dummy", "response", "C", "C");
+
+        // Initially: B is unsafe (ChainPrecedence), A and C are safe
+        assertTaskSafety("A", false);
+        assertTaskSafety("B", true);
+        assertTaskSafety("C", false);
+
+        // After A: only B is safe (ChainResponse forbids A and C; ChainPrecedence allows B)
+        sendEvent("A");
+        assertTaskSafety("A", true);
+        assertTaskSafety("B", false);
+        assertTaskSafety("C", true);
+        given().get("/analysis/finishability").then().body("canFinish", is(false));
+
+        // After B: both constraints fulfilled; B becomes unsafe again until another A occurs
+        sendEvent("B");
+        assertStatus("cr", "FULFILLED");
+        assertStatus("cp", "FULFILLED");
+        assertTaskSafety("A", false);
+        assertTaskSafety("B", true);
+        given().get("/analysis/finishability").then().body("canFinish", is(true));
+
+        // 2. CoExistence(A, B) = RespondedExistence(A, B) + RespondedExistence(B, A)
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("re_ab", "respondedexistence", "A", "B");
+        createConstraint("re_ba", "respondedexistence", "B", "A");
+        given().get("/analysis/finishability").then().body("canFinish", is(true));
+
+        sendEvent("B");
+        assertStatus("re_ba", "TEMPORARY_VIOLATION");
+        given().get("/analysis/finishability").then().body("canFinish", is(false));
+
+        sendEvent("A");
+        assertStatus("re_ab", "FULFILLED");
+        assertStatus("re_ba", "FULFILLED");
+        given().get("/analysis/finishability").then().body("canFinish", is(true));
+
+        // 3. NotCoExistence(A, B) = NotResponse(A, B) + NotPrecedence(A, B) + NotResponse(B, A)
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("nr_ab", "notresponse", "A", "B");
+        createConstraint("np_ab", "notprecedence", "A", "B");
+        createConstraint("nr_ba", "notresponse", "B", "A");
+
+        assertTaskSafety("A", false);
+        assertTaskSafety("B", false);
+
+        // Once A is executed, B is permanently blocked while A remains safe and process can finish
+        sendEvent("A");
+        assertTaskSafety("A", false);
+        assertTaskSafety("B", true);
+        given().get("/analysis/finishability").then().body("canFinish", is(true));
+    }
+
+    @Test
+    void finishabilityDistinguishesPositiveAndNegativeTemporaryViolations() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("not_resp", "notresponse", "A", "B");
+        given().contentType(ContentType.JSON)
+                .body(Map.of("name", "not_ex", "targetEvent", "B", "targetEventType", "task"))
+                .post("/constraints/notexistence").then().statusCode(201);
+
+        // Sending A triggers TEMPORARY_VIOLATION on both NotResponse(A, B) and NotExistence(B),
+        // but neither blocks process completion because B has not occurred
+        sendEvent("A");
+        Thread.sleep(50);
+        assertStatus("not_resp", "TEMPORARY_VIOLATION");
+        assertStatus("not_ex", "TEMPORARY_VIOLATION");
+        given().get("/analysis/finishability").then()
+                .body("canFinish", is(true))
+                .body("reasons.size()", is(0));
+
+        // Adding a positive Response(A, B) constraint and sending A blocks completion
+        createConstraint("pos_resp", "response", "A", "B");
+        sendEvent("A");
+        given().get("/analysis/finishability").then()
+                .body("canFinish", is(false))
+                .body("reasons", hasItem("temporarily violated: pos_resp (RESPONSE)"));
+
+        // Sending B fulfills pos_resp, but permanently violates not_resp and not_ex
+        sendEvent("B");
+        given().get("/analysis/finishability").then()
+                .body("canFinish", is(false))
+                .body("reasons", hasItem("permanently violated: not_resp (NOT_RESPONSE)"))
+                .body("reasons", hasItem("permanently violated: not_ex (NOT_EXISTENCE)"));
+    }
+
+    @Test
+    void batchEventsAndCustomDeploymentsAreProcessedInOrder() {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("cr", "chainresponse", "A", "B");
+        createConstraint("cp", "chainprecedence", "A", "B");
+
+        // Empty batch is rejected with 400
+        given().contentType(ContentType.JSON).body(List.of()).post("/esper/events/batch").then().statusCode(400);
+
+        // Custom EPL deployment via /esper/deploy
+        given().contentType(ContentType.JSON)
+                .body(Map.of("eplStatement", "SELECT * FROM GenericEvent WHERE eventType = 'A'", "addListener", true))
+                .post("/esper/deploy").then().statusCode(200)
+                .body("deploymentId", notNullValue());
+
+        // Batch of A -> B -> A -> B
+        given().contentType(ContentType.JSON)
+                .body(List.of(
+                        Map.of("eventType", "A", "payload", Map.of("step", "1")),
+                        Map.of("eventType", "B", "payload", Map.of("step", "2")),
+                        Map.of("eventType", "A", "payload", Map.of("step", "3")),
+                        Map.of("eventType", "B", "payload", Map.of("step", "4"))
+                ))
+                .post("/esper/events/batch").then().statusCode(200);
+
+        assertStatus("cr", "FULFILLED");
+        assertStatus("cp", "FULFILLED");
+        given().get("/esper/trace").then().body("eventType", contains("A", "B", "A", "B"));
+        given().get("/esper/knownEvents").then().body("$", containsInAnyOrder("A", "B"));
+        assertFalse(given().get("/esper").then().extract().jsonPath().getList("$").isEmpty());
+    }
+
+    private static void assertTaskSafety(String task, boolean expectedUnsafe) {
+        given().get("/analysis/allowed-tasks").then()
+                .body("find { it.task == '" + task + "' }.isUnsafe", is(expectedUnsafe));
+    }
+
     private static void createConstraint(String name, String path, String activation, String target) {
         given().contentType(ContentType.JSON)
                 .body(Map.of("name", name, "activationEvent", activation, "targetEvent", target,
-                        "activationEventType", "task", "targetEventType", "task"))
+                         "activationEventType", "task", "targetEventType", "task"))
                 .post("/constraints/" + path).then().statusCode(201);
     }
 
@@ -129,6 +337,8 @@ class ConstraintFlowTest {
         postConstraint(Map.of("activationEvent", "A", "targetEvent", "B")).statusCode(400);
         postConstraint(Map.of("name", "it's", "activationEvent", "A", "targetEvent", "B")).statusCode(400);
         postConstraint(Map.of("name", "c", "activationEvent", "A", "targetEvent", "B'")).statusCode(400);
+        given().contentType(ContentType.JSON).body(Map.of("name", "c", "targetEvent", "B"))
+                .post("/constraints/unknown_type").then().statusCode(400);
 
         postConstraint(Map.of("name", "my constraint", "activationEvent", "A", "targetEvent", "B")).statusCode(201);
         postConstraint(Map.of("name", "my constraint", "activationEvent", "A", "targetEvent", "B")).statusCode(409);
@@ -184,6 +394,72 @@ class ConstraintFlowTest {
                 .body("find { it.task == 'B' }.unsafeConditions", is(Map.of("A.k", "= v")));
         Thread.sleep(1200);
         given().get("/analysis/allowed-tasks").then().body("find { it.task == 'B' }.isUnsafe", is(false));
+    }
+
+    @Test
+    void correlationIsPartOfThePattern() throws InterruptedException {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        for (String type : List.of("response", "notresponse", "alternateresponse")) {
+            createConstraint(type, type, correlation);
+        }
+
+        sendEvent("A", "1");
+        sendEvent("B", "2");
+        // A target of another instance neither fulfills nor violates, and does not end the match
+        assertStatus("response", "TEMPORARY_VIOLATION");
+        assertStatus("notresponse", "TEMPORARY_VIOLATION");
+
+        sendEvent("A", "2");
+        // An activation of another instance does not break the alternation
+        given().get("/constraints").then().body("find { it.name == 'alternateresponse' }.status", not("PERMANENT_VIOLATION"));
+
+        sendEvent("B", "1");
+        assertStatus("response", "FULFILLED");
+        assertStatus("notresponse", "PERMANENT_VIOLATION");
+        assertStatus("alternateresponse", "FULFILLED");
+
+        // Precedence: an activation of another instance does not count
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("precedence", "precedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("B", "2");
+        Thread.sleep(150);
+        assertStatus("precedence", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void responseTimerCoversEveryActivation() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "response", Map.of("timer", 1));
+
+        sendEvent("A");
+        sendEvent("B");
+        Thread.sleep(1300);
+        // Answered in time: the expired timer of the first activation changes nothing
+        assertStatus("timed", "FULFILLED");
+
+        sendEvent("A");
+        Thread.sleep(1300);
+        assertStatus("timed", "PERMANENT_VIOLATION");
+    }
+
+    private static void createConstraint(String name, String path, Map<String, Object> extra) {
+        Map<String, Object> body = new HashMap<>(Map.of("name", name, "activationEvent", "A", "targetEvent", "B",
+                "activationEventType", "task", "targetEventType", "task"));
+        body.putAll(extra);
+        given().contentType(ContentType.JSON).body(body).post("/constraints/" + path).then().statusCode(201);
+    }
+
+    private static void sendEvent(String eventType, String id) {
+        given().contentType(ContentType.JSON)
+                .body(Map.of("eventType", eventType, "payload", Map.of("id", id)))
+                .post("/esper/event").then().statusCode(200);
+    }
+
+    private static void assertStatus(String name, String expected) {
+        given().get("/constraints").then().body("find { it.name == '" + name + "' }.status", is(expected));
     }
 
     private static void sendEvent(String eventType) {

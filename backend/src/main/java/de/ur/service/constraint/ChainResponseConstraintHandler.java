@@ -19,10 +19,10 @@ public class ChainResponseConstraintHandler extends BaseConstraintHandler {
         String name = constraint.getName();
         String query = """
                     SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                    FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s')]
-                """.formatted(name, name);
+                    FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
+                """.formatted(name, name, targetCorrelation(constraint));
 
-        deploy(constraint, query, StatementType.FULFILLMENT, true);
+        deploy(constraint, query, StatementType.FULFILLMENT, false);
     }
 
     @Override
@@ -61,5 +61,10 @@ public class ChainResponseConstraintHandler extends BaseConstraintHandler {
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
         return constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION && !hypothesis.isTarget();
+    }
+
+    @Override
+    public boolean monitorsAfterFulfillment() {
+        return true;
     }
 }

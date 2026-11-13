@@ -3,7 +3,6 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import de.ur.service.EplQueryHelper;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -21,10 +20,6 @@ public class ExistenceConstraintHandler extends BaseConstraintHandler {
                 FROM constraintStatus
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
-
-        if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
-            query = appendCondition(query, EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition()));
-        }
 
         deploy(constraint, query, StatementType.FULFILLMENT, false);
     }

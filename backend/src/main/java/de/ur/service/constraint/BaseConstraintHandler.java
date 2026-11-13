@@ -17,12 +17,9 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.StringJoiner;
-import java.util.regex.Pattern;
 
 @Slf4j
 public abstract class BaseConstraintHandler implements ConstraintHandler {
-    private static final Pattern WHERE_CLAUSE = Pattern.compile("(?im)^\\s*WHERE\\b");
-
     @Inject
     protected EsperService esperService;
 
@@ -112,18 +109,23 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
 
     }
 
-    String appendCondition(String baseQuery, String conditionPart) {
-        // Do nothing if the new condition is null or empty
-        if (conditionPart == null || conditionPart.isBlank()) {
-            return baseQuery;
-        }
+    /**
+     * Filter part for a target that has to correlate with the activation tagged "a"; empty without correlation.
+     * As part of the filter, a target that does not correlate is skipped instead of ending the match.
+     */
+    protected String targetCorrelation(Constraint constraint) {
+        CorrelationCondition correlation = constraint.getCorrelationCondition();
+        return EplQueryHelper.isCorrelationValid(correlation)
+                ? ", " + EplQueryHelper.toEplCorrelation(correlation, "a.", "") : "";
+    }
 
-        // A WHERE clause starts its own line; a constraint name containing "where" sits inside a line
-        if (WHERE_CLAUSE.matcher(baseQuery).find()) {
-            return baseQuery + " AND " + conditionPart;
-        } else {
-            return baseQuery + " WHERE " + conditionPart;
-        }
+    /**
+     * Filter part for an activation that has to correlate with the target under the given tag.
+     */
+    protected String activationCorrelation(Constraint constraint, String targetTag) {
+        CorrelationCondition correlation = constraint.getCorrelationCondition();
+        return EplQueryHelper.isCorrelationValid(correlation)
+                ? ", " + EplQueryHelper.toEplCorrelation(correlation, "", targetTag + ".") : "";
     }
 
     private String negateCondition(ConstraintCondition condition) {

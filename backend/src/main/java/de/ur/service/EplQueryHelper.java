@@ -69,16 +69,24 @@ public class EplQueryHelper {
     }
 
     public static String toEplCorrelation(CorrelationCondition correlation) {
+        return toEplCorrelation(correlation, "a.", "b.");
+    }
+
+    /**
+     * @param activationPrefix stream alias of the activation including the dot, empty inside its own filter
+     * @param targetPrefix     stream alias of the target including the dot, empty inside its own filter
+     */
+    public static String toEplCorrelation(CorrelationCondition correlation, String activationPrefix, String targetPrefix) {
         String safeActivationParam = correlation.activationParam().replace("'", "''");
         String safeTargetParam = correlation.targetParam().replace("'", "''");
         String validOperator = "==".equals(correlation.operator()) ? "=" : correlation.operator();
 
         if (NUMERIC_OPERATORS.contains(correlation.operator())) {
-            return "cast(a.payload('%s'), double) %s cast(b.payload('%s'), double)"
-                    .formatted(safeActivationParam, validOperator, safeTargetParam);
+            return "cast(cast(%spayload('%s'), string), double) %s cast(cast(%spayload('%s'), string), double)"
+                    .formatted(activationPrefix, safeActivationParam, validOperator, targetPrefix, safeTargetParam);
         } else {
-            return "a.payload('%s') %s b.payload('%s')"
-                    .formatted(safeActivationParam, validOperator, safeTargetParam);
+            return "%spayload('%s') %s %spayload('%s')"
+                    .formatted(activationPrefix, safeActivationParam, validOperator, targetPrefix, safeTargetParam);
         }
     }
 }
