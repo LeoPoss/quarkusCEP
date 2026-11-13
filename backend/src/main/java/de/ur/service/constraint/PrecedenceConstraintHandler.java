@@ -3,7 +3,6 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import de.ur.service.EplQueryHelper;
 import jakarta.enterprise.context.ApplicationScoped;
 
 @ApplicationScoped
@@ -16,16 +15,23 @@ public class PrecedenceConstraintHandler extends BaseConstraintHandler {
     @Override
     public void createFulfillmentQuery(Constraint constraint) {
         String name = constraint.getName();
+        if (looksBack(constraint)) {
+            deploy(constraint, lookBackQuery(constraint, ""), StatementType.FULFILLMENT);
+            return;
+        }
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
-                """.formatted(name, name, targetCorrelation(constraint));
+                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s')]
+                """.formatted(name, name);
 
-        deploy(constraint, query, StatementType.FULFILLMENT, true);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
     public void createTemporaryViolationQuery(Constraint constraint) {
+        if (looksBack(constraint)) {
+            return;
+        }
         String name = constraint.getName();
         String query = """
                 SELECT id, name, type, timestamp
@@ -33,27 +39,31 @@ public class PrecedenceConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
         String name = constraint.getName();
-        String query = EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())
-                ? """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='TARGET', name='%s') -> (timer:interval(0 sec) and not b=constraintStatus(type='ACTIVATION', name='%s'%s))]
-                """.formatted(name, name, activationCorrelation(constraint, "a"))
-                : """
+        if (looksBack(constraint)) {
+            deploy(constraint, lookBackQuery(constraint, "NOT "), StatementType.PERMANENT_VIOLATION);
+            return;
+        }
+        String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM PATTERN [b=constraintStatus(type='TARGET', name='%1$s') and not constraintStatus(type='ACTIVATION', name='%1$s')]
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
     }
 
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
-        return hypothesis.isTarget() && !hypothesis.activationSeen();
+        if (!hypothesis.isTarget()) {
+            return false;
+        }
+        return constraint.getWithinPeriod() != null
+                ? !hypothesis.activationSeenWithin(constraint.getWithinPeriod())
+                : !hypothesis.activationSeen();
     }
 }

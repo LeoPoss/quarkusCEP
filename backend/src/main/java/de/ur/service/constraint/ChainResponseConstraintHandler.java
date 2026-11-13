@@ -22,7 +22,7 @@ public class ChainResponseConstraintHandler extends BaseConstraintHandler {
                     FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
                 """.formatted(name, name, targetCorrelation(constraint));
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
@@ -34,7 +34,7 @@ public class ChainResponseConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'ACTIVATION'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
@@ -55,16 +55,13 @@ public class ChainResponseConstraintHandler extends BaseConstraintHandler {
                 WHERE NOT coalesce(%s, false)
                 """.formatted(name, targetMatch);
 
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
+        deployDeadline(constraint);
     }
 
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
-        return constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION && !hypothesis.isTarget();
-    }
-
-    @Override
-    public boolean monitorsAfterFulfillment() {
-        return true;
+        return constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION && !(hypothesis.isTarget()
+                && (constraint.getCorrelationCondition() == null || hypothesis.lastTaskIsActivation()));
     }
 }

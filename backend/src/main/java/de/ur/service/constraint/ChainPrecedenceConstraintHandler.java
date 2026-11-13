@@ -21,7 +21,7 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
                 FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
                 """.formatted(name, name, targetCorrelation(constraint));
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
@@ -33,7 +33,7 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
@@ -45,6 +45,10 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
         if (EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())) {
             activationMatch += " AND " + EplQueryHelper.toEplCorrelation(constraint.getCorrelationCondition());
         }
+        if (constraint.getWithinPeriod() != null) {
+            // GenericEvent timestamps are nanoseconds
+            activationMatch += " AND b.timestamp - a.timestamp <= %dL".formatted(constraint.getWithinPeriod() * 1_000_000_000L);
+        }
         String targetMatch = eventMatch("b", constraint.getTargetEvent(), constraint.getTargetCondition());
 
         // Target directly after a task that is no matching activation
@@ -54,7 +58,7 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
                 WHERE %s AND NOT coalesce(%s, false)
                 """.formatted(targetMatch, activationMatch);
 
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
 
         // Target as the very first task
         String firstQuery = """
@@ -63,16 +67,12 @@ public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
                 WHERE %s
                 """.formatted(targetMatch);
 
-        deploy(constraint, firstQuery, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, firstQuery, StatementType.PERMANENT_VIOLATION);
     }
 
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
-        return hypothesis.isTarget() && !hypothesis.lastTaskIsActivation();
-    }
-
-    @Override
-    public boolean monitorsAfterFulfillment() {
-        return true;
+        return hypothesis.isTarget() && !(hypothesis.lastTaskIsActivation()
+                && (constraint.getWithinPeriod() == null || hypothesis.activationSeenWithin(constraint.getWithinPeriod())));
     }
 }

@@ -27,11 +27,4 @@ public interface ConstraintHandler {
     default boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
         return false;
     }
-
-    /**
-     * Whether the permanent violation query stays deployed after the constraint was fulfilled.
-     */
-    default boolean monitorsAfterFulfillment() {
-        return false;
-    }
 }

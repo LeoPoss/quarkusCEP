@@ -14,16 +14,13 @@ public class GenericStatusUpdateListener implements UpdateListener {
 
     private final Constraint constraint;
     private final ConstraintStatus statusToSet;
-    private final boolean removeOnUpdate;
     private final EsperService esperService;
     private final StatementType statementType;
 
     public GenericStatusUpdateListener(Constraint constraint, ConstraintStatus statusToSet,
-                                        boolean removeOnUpdate, EsperService esperService,
-                                        StatementType statementType) {
+                                        EsperService esperService, StatementType statementType) {
         this.constraint = constraint;
         this.statusToSet = statusToSet;
-        this.removeOnUpdate = removeOnUpdate;
         this.esperService = esperService;
         this.statementType = statementType;
     }
@@ -47,10 +44,13 @@ public class GenericStatusUpdateListener implements UpdateListener {
         log.info("Reacting to '{}' for constraint '{}'", statusToSet, constraint.getName());
         constraint.updateStatus(statusToSet);
 
-        if (removeOnUpdate) {
-            // TODO Check what can be removed and what can't
+        // In a final state no statement can change the status anymore. The detection statements stay:
+        // they define the constraintStatus stream and drive auto-execute.
+        ConstraintStatus status = constraint.getStatus();
+        if (status == ConstraintStatus.PERMANENT_VIOLATION
+                || status == ConstraintStatus.FULFILLED && constraint.isFulfillmentFinal()) {
             constraint.getEplStatements().forEach(s -> {
-                if (s.type() == StatementType.FULFILLMENT || s.type() == StatementType.PERMANENT_VIOLATION) {
+                if (s.type() != StatementType.ACTIVATION && s.type() != StatementType.TARGET) {
                     esperService.retire(s.deploymentId());
                 }
             });

@@ -1,7 +1,6 @@
 package de.ur.service.constraint;
 
 import de.ur.model.Constraint;
-import de.ur.model.ConstraintStatus;
 import de.ur.model.ConstraintType;
 import de.ur.model.CorrelationCondition;
 import de.ur.model.StatementType;
@@ -28,7 +27,7 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name, targetCorrelation(constraint));
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
@@ -40,7 +39,7 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'ACTIVATION'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
@@ -61,17 +60,13 @@ public class AlternateResponseConstraintHandler extends BaseConstraintHandler {
                 ]
                 """.formatted(name, targetCorrelation(constraint), sameInstance);
 
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
+        deployDeadline(constraint);
     }
 
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
         return hypothesis.isActivation()
-                && (constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION || hypothesis.activationPending());
-    }
-
-    @Override
-    public boolean monitorsAfterFulfillment() {
-        return true;
+                && (activationOpen(constraint) || hypothesis.activationPending());
     }
 }

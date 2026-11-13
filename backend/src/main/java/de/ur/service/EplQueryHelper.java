@@ -8,7 +8,6 @@ import java.util.Set;
 
 /**
  * Generates EPL query fragments from condition/correlation DTOs.
- * Keeps EPL-generation logic out of pure data carriers.
  */
 public class EplQueryHelper {
 
@@ -39,18 +38,15 @@ public class EplQueryHelper {
         String safeParam = condition.param().replace("'", "''");
         String validOperator = "==".equals(condition.operator()) ? "=" : condition.operator();
 
-        // Check for boolean type
         if ("true".equalsIgnoreCase(condition.value()) || "false".equalsIgnoreCase(condition.value())) {
             String booleanLiteral = condition.value().toUpperCase();
             return "cast(%spayload('%s'), boolean) %s %s".formatted(prefix, safeParam, validOperator, booleanLiteral);
         }
 
-        // Check for numeric type
         try {
             new BigDecimal(condition.value());
             return "cast(%spayload('%s'), double) %s %s".formatted(prefix, safeParam, validOperator, condition.value());
         } catch (NumberFormatException e) {
-            // Default to string type
             String safeValue = condition.value().replace("'", "''");
             return "%spayload('%s') %s '%s'".formatted(prefix, safeParam, validOperator, safeValue);
         }

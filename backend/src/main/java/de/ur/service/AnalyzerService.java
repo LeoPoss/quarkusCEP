@@ -26,6 +26,7 @@ public class AnalyzerService {
     private final ConstraintHandlerFactory constraintHandlerFactory;
 
     private final Map<String, Map<String, String>> signalStates = new ConcurrentHashMap<>();
+    private final Map<String, Long> signalUpdatedAt = new ConcurrentHashMap<>();
     
     // Tracks when a signal condition was first met for a given constraint
     // Key: "constraintName:signalName" -> timestamp when condition was first met (null if not met)
@@ -34,12 +35,9 @@ public class AnalyzerService {
     public FinishabilityResponse checkFinishability(List<Constraint> constraints) {
         List<String> reasons = constraints.parallelStream()
                 .filter(constraint -> {
-                    // For NOT_EXISTENCE and NOT_RESPONSE, only PERMANENT_VIOLATION blocks
-                    // completion
                     if (NOT_EXISTENCE.equals(constraint.getType()) || NOT_RESPONSE.equals(constraint.getType())) {
                         return PERMANENT_VIOLATION.equals(constraint.getStatus());
                     }
-                    // For all other constraints, both violations block completion
                     ConstraintStatus status = constraint.getStatus();
                     return PERMANENT_VIOLATION.equals(status) || TEMPORARY_VIOLATION.equals(status);
                 })
@@ -56,19 +54,21 @@ public class AnalyzerService {
     }
 
     public List<AllowedTaskResponse> analyzeAllowedTasks(List<Constraint> constraints, Set<String> possibleEvents,
-            List<TraceEvent> trace) {
+            List<TraceEvent> trace, Map<String, String> candidatePayload) {
         if (constraints == null || possibleEvents == null || trace == null) {
             throw new IllegalArgumentException("Parameters cannot be null");
         }
+        Map<String, String> payload = candidatePayload != null && !candidatePayload.isEmpty() ? candidatePayload
+                : trace.isEmpty() ? null : trace.getLast().payload();
         return possibleEvents.parallelStream().map(event -> {
             for (var constraint : constraints) {
                 var handler = constraintHandlerFactory.getHandler(constraint.getType());
                 ConstraintStatus status = getStatusOrInit(constraint);
                 if (PERMANENT_VIOLATION.equals(status)
-                        || (FULFILLED.equals(status) && !handler.monitorsAfterFulfillment())) {
+                        || (FULFILLED.equals(status) && constraint.isFulfillmentFinal())) {
                     continue;
                 }
-                if (handler.wouldViolate(constraint, new TraceHypothesis(constraint, event, trace))) {
+                if (handler.wouldViolate(constraint, new TraceHypothesis(constraint, event, trace, payload))) {
                     Map<String, String> conditions = describeConditions(constraint, event);
                     log.debug("  [!] Event '{}' is unsafe: violates {} ({}). Conditions: {}", event,
                             constraint.getName(), constraint.getType(), conditions);
@@ -126,6 +126,7 @@ public class AnalyzerService {
     public void updateSignalState(String signalName, Map<String, String> payload) {
         if (signalName != null && payload != null) {
             signalStates.put(signalName, new HashMap<>(payload));
+            signalUpdatedAt.put(signalName, System.currentTimeMillis());
             log.debug("Updated signal state for '{}': {}", signalName, payload);
             updateSignalConditionTracking(signalName, payload);
         }
@@ -192,6 +193,7 @@ public class AnalyzerService {
 
     public void resetSignalTracking() {
         signalStates.clear();
+        signalUpdatedAt.clear();
         signalConditionMetSince.clear();
         log.debug("Signal tracking state has been reset");
     }
@@ -200,9 +202,6 @@ public class AnalyzerService {
         return constraint.getStatus() != null ? constraint.getStatus() : INIT;
     }
 
-    /**
-     * Gets event names from an Event object.
-     */
     private List<String> getEventNames(Event event) {
         if (event == null || event.name() == null) {
             return Collections.emptyList();
@@ -220,7 +219,6 @@ public class AnalyzerService {
             return false;
         }
 
-        // If it's a signal event, check current signal state
         if (eventInfo != null && eventInfo.type() == Event.EventType.SIGNAL) {
             for (String eventName : eventsToFind) {
                 Map<String, String> signalState = getSignalState(eventName);
@@ -235,7 +233,6 @@ public class AnalyzerService {
             return false;
         }
 
-        // For task events, check the trace
         if (trace.isEmpty()) {
             return false;
         }
@@ -255,11 +252,11 @@ public class AnalyzerService {
 
     private boolean matchesCondition(ConstraintCondition condition, Map<String, String> payload) {
         if (condition == null || payload == null) {
-            return true; // No condition means it matches by default
+            return true;
         }
         String actualValue = payload.get(condition.param());
         if (actualValue == null) {
-            return false; // Required parameter not in payload
+            return false;
         }
 
         return switch (condition.operator()) {
@@ -276,10 +273,10 @@ public class AnalyzerService {
                         default -> actual >= expected;
                     };
                 } catch (NumberFormatException e) {
-                    yield false; // Type mismatch
+                    yield false;
                 }
             }
-            default -> false; // Unknown operator
+            default -> false;
         };
     }
 
@@ -318,18 +315,17 @@ public class AnalyzerService {
         private final List<TraceEvent> trace;
         private final boolean activation;
         private final boolean target;
+        private final Map<String, String> payload;
 
-        TraceHypothesis(Constraint constraint, String event, List<TraceEvent> trace) {
+        TraceHypothesis(Constraint constraint, String event, List<TraceEvent> trace, Map<String, String> payload) {
             this.constraint = constraint;
             this.trace = trace;
+            this.payload = payload;
             Event act = constraint.getActivationEvent();
             Event trg = constraint.getTargetEvent();
             boolean isAct = act != null && event.equals(act.name());
             boolean isTrg = trg != null && event.equals(trg.name());
 
-            // For signal events, check current signal state
-            // For task events, check the payload from the last event in trace
-            Map<String, String> payload = trace.isEmpty() ? null : trace.getLast().payload();
             if (isAct && constraint.getActivationCondition() != null) {
                 isAct = act.type() == Event.EventType.SIGNAL
                         ? matchesCondition(constraint.getActivationCondition(), getSignalState(act.name()))
@@ -358,7 +354,55 @@ public class AnalyzerService {
 
         @Override
         public boolean activationSeen() {
-            return checkEventsWithConditions(trace, getEventNames(constraint.getActivationEvent()),
+            return activationSeen(trace);
+        }
+
+        private boolean correlatesAsActivation(TraceEvent event) {
+            CorrelationCondition c = constraint.getCorrelationCondition();
+            if (!EplQueryHelper.isCorrelationValid(c) || payload == null) {
+                return true;
+            }
+            return target ? compare(event.payload(), c.activationParam(), c.operator(), payload.get(c.targetParam()))
+                    : !isEquality(c) || compare(event.payload(), c.activationParam(), "=", payload.get(c.activationParam()));
+        }
+
+        private boolean correlatesAsTarget(TraceEvent event) {
+            CorrelationCondition c = constraint.getCorrelationCondition();
+            if (!EplQueryHelper.isCorrelationValid(c) || payload == null) {
+                return true;
+            }
+            return target ? !isEquality(c) || compare(event.payload(), c.targetParam(), "=", payload.get(c.targetParam()))
+                    : event.payload() != null && compare(payload, c.activationParam(), c.operator(), event.payload().get(c.targetParam()));
+        }
+
+        private static boolean isEquality(CorrelationCondition correlation) {
+            return Set.of("=", "==").contains(correlation.operator());
+        }
+
+        private boolean compare(Map<String, String> left, String param, String operator, String right) {
+            return left != null && right != null && matchesCondition(new ConstraintCondition(param, operator, right, null), left);
+        }
+
+        @Override
+        public boolean activationSeenWithin(long seconds) {
+            long since = System.currentTimeMillis() - seconds * 1000;
+            Event act = constraint.getActivationEvent();
+            if (isSignal(act) && signalUpdatedAt.getOrDefault(act.name(), 0L) < since) {
+                return false;
+            }
+            return activationSeen(trace.stream().filter(event -> event.timestamp() >= since).toList());
+        }
+
+        private boolean isSignal(Event event) {
+            return event != null && event.type() == Event.EventType.SIGNAL;
+        }
+
+        private boolean activationSeen(List<TraceEvent> trace) {
+            Event act = constraint.getActivationEvent();
+            if (isSignal(act) && !correlatesAsActivation(new TraceEvent(act.name(), getSignalState(act.name()), 0))) {
+                return false;
+            }
+            return checkEventsWithConditions(trace.stream().filter(this::correlatesAsActivation).toList(), getEventNames(constraint.getActivationEvent()),
                     constraint.getActivationCondition(), constraint.getActivationEvent(), constraint.getName(), true);
         }
 
@@ -375,7 +419,8 @@ public class AnalyzerService {
                 return false;
             }
             TraceEvent last = trace.getLast();
-            return last.eventType().equals(act.name()) && isEventValid(last, constraint.getActivationCondition());
+            return last.eventType().equals(act.name()) && isEventValid(last, constraint.getActivationCondition())
+                    && correlatesAsActivation(last);
         }
 
         @Override
@@ -391,10 +436,12 @@ public class AnalyzerService {
             }
             for (int i = trace.size() - 1; i >= 0; i--) {
                 TraceEvent traceEvent = trace.get(i);
-                if (traceEvent.eventType().equals(act.name()) && isEventValid(traceEvent, constraint.getActivationCondition())) {
+                if (traceEvent.eventType().equals(act.name()) && isEventValid(traceEvent, constraint.getActivationCondition())
+                        && correlatesAsActivation(traceEvent)) {
                     return true;
                 }
-                if (trg != null && traceEvent.eventType().equals(trg.name()) && isEventValid(traceEvent, constraint.getTargetCondition())) {
+                if (trg != null && traceEvent.eventType().equals(trg.name()) && isEventValid(traceEvent, constraint.getTargetCondition())
+                        && correlatesAsTarget(traceEvent)) {
                     return false;
                 }
             }

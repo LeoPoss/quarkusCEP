@@ -28,8 +28,6 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
         String name = constraint.getName();
         CorrelationCondition correlation = constraint.getCorrelationCondition();
         if (condition.timer() == null) {
-
-            // --- 1. Build the SELECT clause ---
             StringJoiner selectClause = new StringJoiner(", ");
             selectClause.add("id");
             selectClause.add("'" + name + "' as name");
@@ -39,32 +37,23 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
 
             String query = "INSERT INTO constraintStatus SELECT " + selectClause + " FROM GenericEvent";
 
-            // --- 2. Build the WHERE clause from a list of all conditions ---
             List<String> conditions = new ArrayList<>();
 
-            // Condition A: The base event type
             conditions.add("eventType = '" + event.name() + "'");
 
-            // Condition B: The simple activation/target condition
             if (EplQueryHelper.isConditionValid(condition)) {
                 conditions.add(EplQueryHelper.toEplCondition(condition));
             }
 
-            // Condition C: The correlation existence check (for activations only)
             if (type == StatementType.ACTIVATION && EplQueryHelper.isCorrelationValid(correlation)) {
                 String existenceCheck = "payload('" + correlation.activationParam() + "') IS NOT NULL";
                 conditions.add(existenceCheck);
             }
 
-            // --- 3. Assemble the final query ---
             query += " WHERE " + String.join(" AND ", conditions);
 
             deploy(constraint, query, type);
         } else {
-
-            // --- Timer-based detection query using pattern matching ---
-
-            // --- 1. Build the SELECT clause with t1 prefix ---
             StringJoiner selectClause = new StringJoiner(", ");
             selectClause.add("t1.id AS id");
             selectClause.add("'" + name + "' AS name");
@@ -74,24 +63,19 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
 
             String query = "INSERT INTO constraintStatus SELECT " + selectClause + " FROM pattern [";
 
-            // --- 2. Build the pattern conditions ---
             List<String> patternConditions = new ArrayList<>();
 
-            // Condition A: The base event type
             patternConditions.add("eventType = '" + event.name() + "'");
 
-            // Condition B: The simple activation/target condition
             if (EplQueryHelper.isConditionValid(condition)) {
                 patternConditions.add(EplQueryHelper.toEplCondition(condition));
             }
 
-            // Condition C: The correlation existence check (for activations only)
             if (type == StatementType.ACTIVATION && EplQueryHelper.isCorrelationValid(correlation)) {
                 String existenceCheck = "payload('" + correlation.activationParam() + "') IS NOT NULL";
                 patternConditions.add(existenceCheck);
             }
 
-            // --- 3. Build the pattern clause with timer guard ---
             query += "every t1 = GenericEvent(" + String.join(", ", patternConditions) + ")";
             
             if (EplQueryHelper.isConditionValid(condition)) {
@@ -117,6 +101,54 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
         CorrelationCondition correlation = constraint.getCorrelationCondition();
         return EplQueryHelper.isCorrelationValid(correlation)
                 ? ", " + EplQueryHelper.toEplCorrelation(correlation, "a.", "") : "";
+    }
+
+    protected static boolean activationOpen(Constraint constraint) {
+        return constraint.getStatus() == ConstraintStatus.TEMPORARY_VIOLATION
+                && !EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition());
+    }
+
+    protected static boolean looksBack(Constraint constraint) {
+        return constraint.getWithinPeriod() != null || constraint.getCorrelationCondition() != null;
+    }
+
+    protected String lookBackQuery(Constraint constraint, String negation) {
+        return "SELECT b.id, b.name, b.type, b.timestamp as timestamp " + fromLookBack(constraint, "b", negation);
+    }
+
+    protected String fromLookBack(Constraint constraint, String alias, String negation) {
+        CorrelationCondition correlation = constraint.getCorrelationCondition();
+        String window = constraint.getWithinPeriod() != null
+                ? "#time(%d sec)".formatted(constraint.getWithinPeriod()) : "#keepall";
+        String correlationFilter = EplQueryHelper.isCorrelationValid(correlation)
+                ? " WHERE " + EplQueryHelper.toEplCorrelation(correlation) : "";
+        boolean target = alias.equals("b");
+        return """
+                FROM constraintStatus(type='%2$s', name='%1$s') as %3$s
+                WHERE %4$sEXISTS (SELECT * FROM constraintStatus(type='%5$s', name='%1$s')%6$s as %7$s%8$s)
+                """.formatted(constraint.getName(), target ? "TARGET" : "ACTIVATION", alias, negation,
+                target ? "ACTIVATION" : "TARGET", window, target ? "a" : "b", correlationFilter);
+    }
+
+    protected void deployDeadline(Constraint constraint) {
+        deployDeadline(constraint, "ACTIVATION");
+    }
+
+    protected void deployDeadline(Constraint constraint, String openType) {
+        if (constraint.getWithinPeriod() == null) {
+            return;
+        }
+        String name = constraint.getName();
+        String query = """
+                INSERT INTO constraintStatus
+                SELECT '%1$s' as name, 'PERMANENT_VIOLATION' as type, a.timestamp as timestamp
+                FROM PATTERN [
+                    every a=constraintStatus(type='%4$s', name='%1$s')
+                        -> (timer:interval(%2$d sec) and not b=constraintStatus(type='TARGET', name='%1$s'%3$s))
+                ]
+                """.formatted(name, constraint.getWithinPeriod(), targetCorrelation(constraint), openType);
+
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
     }
 
     /**
@@ -149,20 +181,15 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
         String statementName = constraint.getName() + "_" + type.name().toLowerCase() + (sameType == 0 ? "" : "_" + (sameType + 1));
         EPStatement statement = esperService.deployStatements(statementName, query);
         constraint.getEplStatements().add(new EplStatement(statement.getDeploymentId(), query, type));
-        return statement;
-    }
-
-    /**
-     * Deploys the query; each match sets the constraint status that belongs to the statement type.
-     */
-    protected void deploy(Constraint constraint, String query, StatementType type, boolean removeOnUpdate) {
         ConstraintStatus status = switch (type) {
             case FULFILLMENT -> ConstraintStatus.FULFILLED;
             case TEMPORARY_VIOLATION -> ConstraintStatus.TEMPORARY_VIOLATION;
             case PERMANENT_VIOLATION -> ConstraintStatus.PERMANENT_VIOLATION;
-            default -> throw new IllegalArgumentException("No status for statement type: " + type);
+            default -> null;
         };
-        deploy(constraint, query, type)
-                .addListener(new GenericStatusUpdateListener(constraint, status, removeOnUpdate, esperService, type));
+        if (status != null) {
+            statement.addListener(new GenericStatusUpdateListener(constraint, status, esperService, type));
+        }
+        return statement;
     }
 }

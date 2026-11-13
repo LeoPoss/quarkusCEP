@@ -76,35 +76,67 @@ class ConstraintFlowTest {
         assertTrue(mismatches.isEmpty(), String.join("\n", mismatches));
     }
 
+    @Test
+    void analyzerAgreesWithEsperPerInstance() {
+        List<String> events = List.of("A1", "A2", "B1", "B2");
+        List<String> mismatches = new ArrayList<>();
+        for (String first : events) {
+            for (String second : events) {
+                for (String third : events) {
+                    replay(List.of(first, second, third), mismatches);
+                }
+            }
+        }
+        for (List<String> trace : List.of(
+                List.of("A1", "C", "B1"),
+                List.of("A1", "C", "B2"),
+                List.of("A1", "B1", "C"),
+                List.of("C", "A1", "B1"),
+                List.of("A1", "A2", "B1", "B2"),
+                List.of("A1", "A2", "B2", "B1"),
+                List.of("A1", "B1", "A2", "B1"),
+                List.of("A1", "B1", "A1", "A1"),
+                List.of("A1", "B1", "B1", "A1"),
+                List.of("A1", "B2", "A2", "B1")
+        )) {
+            replay(trace, mismatches);
+        }
+        assertTrue(mismatches.isEmpty(), String.join("\n", mismatches));
+    }
+
     private void replay(List<String> trace, List<String> mismatches) {
+        boolean correlated = trace.stream().anyMatch(event -> event.length() > 1);
+        Map<String, Object> extra = correlated ? Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id")) : Map.of();
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
         for (ConstraintType type : ConstraintType.values()) {
-            createConstraint(type.name(), type.name().toLowerCase().replace("_", ""), "A", "B");
+            createConstraint(type.name(), type.name().toLowerCase().replace("_", ""), extra);
         }
         // Makes C a known task
         createConstraint("dummy", "response", "C", "D");
 
         for (int i = 0; i < trace.size(); i++) {
-            String event = trace.get(i);
+            String event = trace.get(i).substring(0, 1);
+            Map<String, String> payload = trace.get(i).length() > 1 ? Map.of("id", trace.get(i).substring(1)) : Map.of();
             Map<String, Boolean> predicted = constraintService.getConstraints().values().stream()
                     .filter(constraint -> constraint.getStatus() != ConstraintStatus.PERMANENT_VIOLATION)
-                    .collect(Collectors.toMap(Constraint::getName, constraint -> unsafeTasks(constraint).contains(event)));
+                    .collect(Collectors.toMap(Constraint::getName, constraint -> unsafeTasks(constraint, payload).contains(event)));
 
-            given().contentType(ContentType.JSON).body(Map.of("eventType", event))
+            given().contentType(ContentType.JSON).body(Map.of("eventType", event, "payload", payload))
                     .post("/esper/event").then().statusCode(200);
 
             for (var entry : predicted.entrySet()) {
                 boolean violated = constraintService.getConstraints().get(entry.getKey()).getStatus() == ConstraintStatus.PERMANENT_VIOLATION;
                 if (violated != entry.getValue()) {
                     mismatches.add("%s after %s + %s: analyzer unsafe=%s, esper violated=%s"
-                            .formatted(entry.getKey(), trace.subList(0, i), event, entry.getValue(), violated));
+                            .formatted(entry.getKey(), trace.subList(0, i), trace.get(i), entry.getValue(), violated));
                 }
             }
         }
     }
 
-    private Set<String> unsafeTasks(Constraint constraint) {
-        return analyzer.analyzeAllowedTasks(List.of(constraint), Set.copyOf(TASKS), traceService.getTrace()).stream()
+    private Set<String> unsafeTasks(Constraint constraint, Map<String, String> payload) {
+        return analyzer.analyzeAllowedTasks(List.of(constraint), Set.copyOf(TASKS), traceService.getTrace(), payload).stream()
                 .filter(AllowedTaskResponse::isUnsafe).map(AllowedTaskResponse::task).collect(Collectors.toSet());
     }
 
@@ -484,6 +516,331 @@ class ConstraintFlowTest {
         sendEvent("A");
         Thread.sleep(1300);
         assertStatus("timed", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedPrecedenceAcceptsTargetInsideWindow() {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "precedence", Map.of("timer", 1));
+
+        sendEvent("A");
+        assertTaskSafety("B", false);
+        sendEvent("B");
+        assertStatus("timed", "FULFILLED");
+    }
+
+    @Test
+    void timedPrecedenceRejectsTargetAfterWindow() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "precedence", Map.of("timer", 1));
+
+        sendEvent("A");
+        Thread.sleep(1500);
+        assertTaskSafety("B", true);
+        sendEvent("B");
+        assertStatus("timed", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedPrecedenceWindowRestartsWithEveryActivation() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "precedence", Map.of("timer", 1));
+
+        sendEvent("A");
+        Thread.sleep(1500);
+        sendEvent("A");
+        assertTaskSafety("B", false);
+        sendEvent("B");
+        assertStatus("timed", "FULFILLED");
+    }
+
+    @Test
+    void timedPrecedenceWindowIsPerCorrelatedInstance() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "precedence", Map.of("timer", 1, "correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
+
+        sendEvent("A", "1");
+        Thread.sleep(1500);
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        assertStatus("timed", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedPrecedenceAcceptsCorrelatedTargetInsideWindow() {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "precedence", Map.of("timer", 1, "correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
+
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        assertStatus("timed", "FULFILLED");
+    }
+
+    @Test
+    void correlatedPrecedenceLooksBackForItsActivation() {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("ok", "precedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        assertStatus("ok", "FULFILLED");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("other", "precedence", correlation);
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        assertStatus("other", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedPrecedenceFamilyUsesWindowBeforeTarget() throws InterruptedException {
+        List<String> types = List.of("alternateprecedence", "chainprecedence", "notprecedence");
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        sendEvent("A");
+        sendEvent("B");
+        assertStatus("alternateprecedence", "FULFILLED");
+        assertStatus("chainprecedence", "FULFILLED");
+        assertStatus("notprecedence", "PERMANENT_VIOLATION");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        sendEvent("A");
+        Thread.sleep(1500);
+        sendEvent("B");
+        assertStatus("alternateprecedence", "PERMANENT_VIOLATION");
+        assertStatus("chainprecedence", "PERMANENT_VIOLATION");
+        assertStatus("notprecedence", "FULFILLED");
+    }
+
+    @Test
+    void analyzerKnowsTimedPrecedenceFamily() throws InterruptedException {
+        for (String type : List.of("alternateprecedence", "chainprecedence", "notprecedence")) {
+            boolean negative = type.equals("notprecedence");
+            given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+            createConstraint(type, type, Map.of("timer", 1));
+            sendEvent("A");
+            assertTaskSafety("B", negative);
+            Thread.sleep(1500);
+            assertTaskSafety("B", !negative);
+        }
+    }
+
+    @Test
+    void timedAlternateAndChainResponseHaveDeadline() throws InterruptedException {
+        List<String> types = List.of("alternateresponse", "chainresponse");
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        sendEvent("A");
+        sendEvent("B");
+        Thread.sleep(1300);
+        types.forEach(type -> assertStatus(type, "FULFILLED"));
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        sendEvent("A");
+        Thread.sleep(1300);
+        types.forEach(type -> assertStatus(type, "PERMANENT_VIOLATION"));
+    }
+
+    @Test
+    void correlatedAlternatePrecedenceAlternatesPerInstance() {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("interleaved", "alternateprecedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        sendEvent("B", "2");
+        assertStatus("interleaved", "FULFILLED");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("repeated", "alternateprecedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        assertStatus("repeated", "PERMANENT_VIOLATION");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("foreign", "alternateprecedence", correlation);
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        assertStatus("foreign", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedRespondedExistenceWindowReachesBothWays() throws InterruptedException {
+        for (List<String> order : List.of(List.of("A", "B"), List.of("B", "A"))) {
+            given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+            createConstraint("timed", "respondedexistence", Map.of("timer", 1));
+            order.forEach(ConstraintFlowTest::sendEvent);
+            Thread.sleep(1300);
+            assertStatus("timed", "FULFILLED");
+        }
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("timed", "respondedexistence", Map.of("timer", 1));
+        sendEvent("B");
+        Thread.sleep(1500);
+        sendEvent("A");
+        assertStatus("timed", "TEMPORARY_VIOLATION");
+        Thread.sleep(1300);
+        assertStatus("timed", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void analyzerCorrelatesCandidateWithTrace() {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("p", "precedence", correlation);
+        sendEvent("A", "2");
+        assertTaskSafety("B", "1", true);
+        assertTaskSafety("B", "2", false);
+        assertTaskSafety("B", false);
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("nr", "notresponse", correlation);
+        sendEvent("A", "1");
+        assertTaskSafety("B", "1", true);
+        assertTaskSafety("B", "2", false);
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("ar", "alternateresponse", correlation);
+        sendEvent("A", "1");
+        assertTaskSafety("A", "1", true);
+        assertTaskSafety("A", "2", false);
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("ap", "alternateprecedence", correlation);
+        sendEvent("A", "1");
+        sendEvent("A", "2");
+        sendEvent("B", "1");
+        assertTaskSafety("B", "1", true);
+        assertTaskSafety("B", "2", false);
+    }
+
+    @Test
+    void fulfillmentIsFinalOnlyWithoutTimerAndCorrelation() throws InterruptedException {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("p", "precedence", correlation);
+        createConstraint("re", "respondedexistence", correlation);
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        assertStatus("p", "FULFILLED");
+        assertStatus("re", "FULFILLED");
+        sendEvent("A", "2");
+        assertStatus("re", "TEMPORARY_VIOLATION");
+        sendEvent("B", "2");
+        assertStatus("re", "FULFILLED");
+        sendEvent("B", "3");
+        assertStatus("p", "PERMANENT_VIOLATION");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("p", "precedence", Map.of("timer", 1));
+        createConstraint("re", "respondedexistence", Map.of("timer", 1));
+        createConstraint("nr", "notresponse", Map.of("timer", 1));
+        sendEvent("A");
+        sendEvent("B");
+        assertStatus("p", "FULFILLED");
+        assertStatus("re", "FULFILLED");
+        assertStatus("nr", "PERMANENT_VIOLATION");
+        Thread.sleep(1500);
+        sendEvent("A");
+        assertStatus("re", "TEMPORARY_VIOLATION");
+        Thread.sleep(1500);
+        assertStatus("re", "PERMANENT_VIOLATION");
+        assertTaskSafety("B", true);
+        sendEvent("B");
+        assertStatus("p", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void timedNotResponseForbidsTargetOnlyInsideWindow() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("nr", "notresponse", Map.of("timer", 1));
+        sendEvent("A");
+        assertTaskSafety("B", true);
+        Thread.sleep(1500);
+        assertStatus("nr", "FULFILLED");
+        assertTaskSafety("B", false);
+        sendEvent("B");
+        assertStatus("nr", "FULFILLED");
+        sendEvent("A");
+        sendEvent("B");
+        assertStatus("nr", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void correlatedChainAndNegativeTemplatesJudgePerInstance() {
+        Map<String, Object> correlation = Map.of("correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+        List<String> types = List.of("chainresponse", "chainprecedence", "notprecedence");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, correlation));
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        assertStatus("chainresponse", "FULFILLED");
+        assertStatus("chainprecedence", "FULFILLED");
+        assertStatus("notprecedence", "PERMANENT_VIOLATION");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, correlation));
+        sendEvent("A", "1");
+        sendEvent("B", "2");
+        assertStatus("chainresponse", "PERMANENT_VIOLATION");
+        assertStatus("chainprecedence", "PERMANENT_VIOLATION");
+        assertStatus("notprecedence", "FULFILLED");
+    }
+
+    @Test
+    void correlatedDeadlineNeedsTargetOfSameInstance() throws InterruptedException {
+        Map<String, Object> timedCorrelation = Map.of("timer", 1, "correlationCondition",
+                Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
+        List<String> types = List.of("response", "alternateresponse", "chainresponse", "respondedexistence");
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, timedCorrelation));
+        sendEvent("A", "1");
+        sendEvent("B", "1");
+        Thread.sleep(1300);
+        types.forEach(type -> assertStatus(type, "FULFILLED"));
+
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        types.forEach(type -> createConstraint(type, type, timedCorrelation));
+        sendEvent("A", "1");
+        sendEvent("B", "2");
+        Thread.sleep(1300);
+        types.forEach(type -> assertStatus(type, "PERMANENT_VIOLATION"));
+    }
+
+    @Test
+    void analyzerAppliesCorrelationAndWindowToSignalActivation() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("p", "precedence", Map.of("activationEvent", "S", "activationEventType", "signal",
+                "timer", 1, "correlationCondition", Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
+        sendEvent("S", "1");
+        assertTaskSafety("B", "1", false);
+        assertTaskSafety("B", "2", true);
+        Thread.sleep(1500);
+        assertTaskSafety("B", "1", true);
+        sendEvent("B", "1");
+        assertStatus("p", "PERMANENT_VIOLATION");
+    }
+
+    private static void assertTaskSafety(String task, String id, boolean expectedUnsafe) {
+        given().queryParam("id", id).get("/analysis/allowed-tasks").then()
+                .body("find { it.task == '" + task + "' }.isUnsafe", is(expectedUnsafe));
     }
 
     private static void createConstraint(String name, String path, Map<String, Object> extra) {

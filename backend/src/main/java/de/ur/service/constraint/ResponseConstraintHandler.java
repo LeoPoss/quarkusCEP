@@ -20,7 +20,7 @@ public class ResponseConstraintHandler extends BaseConstraintHandler {
                 FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
                 """.formatted(name, name, targetCorrelation(constraint));
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
@@ -32,24 +32,11 @@ public class ResponseConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'ACTIVATION'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
-        if (constraint.getWithinPeriod() != null) {
-            String query = """
-                            INSERT INTO constraintStatus
-                            SELECT '%s' as name, 'PERMANENT_VIOLATION' as type, a.timestamp as timestamp
-                            FROM PATTERN [
-                                every a=constraintStatus(type='ACTIVATION', name='%s')
-                                                        -> (timer:interval(%d sec) and not b=constraintStatus(type='TARGET', name='%s'%s))
-                            ]
-                    """.formatted(name, name, constraint.getWithinPeriod(), name, targetCorrelation(constraint));
-
-
-            deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
-        }
+        deployDeadline(constraint);
     }
 }

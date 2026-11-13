@@ -21,7 +21,7 @@ public class NotPrecedenceConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
 
     }
 
@@ -32,21 +32,20 @@ public class NotPrecedenceConstraintHandler extends BaseConstraintHandler {
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
         String name = constraint.getName();
+        String within = constraint.getWithinPeriod() != null
+                ? " where timer:within(%d sec)".formatted(constraint.getWithinPeriod()) : "";
         String query = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> b=constraintStatus(type='TARGET', name='%s'%s)]
-                """.formatted(name, name, targetCorrelation(constraint));
+                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> (b=constraintStatus(type='TARGET', name='%s'%s)%s)]
+                """.formatted(name, name, targetCorrelation(constraint), within);
 
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
     }
 
     @Override
     public boolean wouldViolate(Constraint constraint, Hypothesis hypothesis) {
-        return hypothesis.isTarget() && hypothesis.activationSeen();
-    }
-
-    @Override
-    public boolean monitorsAfterFulfillment() {
-        return true;
+        return hypothesis.isTarget() && (constraint.getWithinPeriod() != null
+                ? hypothesis.activationSeenWithin(constraint.getWithinPeriod())
+                : hypothesis.activationSeen());
     }
 }

@@ -48,11 +48,11 @@ public class ConstraintService {
     public void setupConstraint(ConstraintType type, ConstraintRequest request) {
         String name = request.name();
         Long withinPeriod = request.timer();
-        CorrelationCondition correlationCondition = request.correlationCondition();
+        CorrelationCondition correlationCondition = EplQueryHelper.isCorrelationValid(request.correlationCondition())
+                ? request.correlationCondition() : null;
         Event activationEvent = toEvent(request.activationEvent(), request.activationEventType());
         Event targetEvent = toEvent(request.targetEvent(), request.targetEventType());
 
-        // Create default empty conditions if null
         ConstraintCondition safeActivationCondition = request.activationCondition() != null ? request.activationCondition() : new ConstraintCondition("", "", "", null);
         ConstraintCondition safeTargetCondition = request.targetCondition() != null ? request.targetCondition() : new ConstraintCondition("", "", "", null);
 
@@ -80,17 +80,14 @@ public class ConstraintService {
         Event activationEvent = constraint.getActivationEvent();
         Event targetEvent = constraint.getTargetEvent();
 
-        // Only create activation detection query if activationEvent is provided
         if (activationEvent != null) {
             handler.createDetectionQuery(StatementType.ACTIVATION, constraint, activationEvent, safeActivationCondition);
 
-            // Auto-execute: when activation fires, automatically inject the target event
             if (constraint.isAutoExecute() && targetEvent != null) {
                 attachAutoExecute(constraint, safeTargetCondition);
             }
         }
 
-        // Only create target detection query if targetEvent is provided
         if (targetEvent != null) {
             handler.createDetectionQuery(StatementType.TARGET, constraint, targetEvent, safeTargetCondition);
         }
@@ -110,7 +107,6 @@ public class ConstraintService {
     private void attachAutoExecute(Constraint constraint, ConstraintCondition targetCondition) {
         String name = constraint.getName();
         log.info("Setting up auto-execute for '{}': target='{}'", name, constraint.getTargetEvent().name());
-        // Find the deployed ACTIVATION statement and attach a listener directly
         for (var s : constraint.getEplStatements()) {
             if (s.type() == StatementType.ACTIVATION) {
                 var stmt = esperService.getRuntime().getDeploymentService()

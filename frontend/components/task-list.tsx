@@ -9,7 +9,7 @@ import {
     Table,
     Chip,
 } from "@heroui/react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
 
@@ -20,21 +20,28 @@ interface TaskAnalysis {
     violatedBy?: string[];
 }
 
-const fetchTasks = async (): Promise<TaskAnalysis[]> => {
-    return await api.get("analysis/allowed-tasks").json();
+const fetchTasks = async (candidatePayload: Record<string, string>): Promise<TaskAnalysis[]> => {
+    return await api.get("analysis/allowed-tasks", { searchParams: candidatePayload }).json();
 };
 
 export default function TaskList() {
     const queryClient = useQueryClient();
     const [taskPayloads, setTaskPayloads] = useState<Record<string, { key: string; value: string }>>({});
 
+    const candidatePayload = Object.fromEntries(
+        Object.values(taskPayloads)
+            .filter((p) => p.key?.trim() && p.value?.trim())
+            .map((p) => [p.key.trim(), p.value.trim()]),
+    );
+
     const {
         data: tasks = [],
         isLoading: loadingTasks,
         error: tasksError,
     } = useQuery<TaskAnalysis[]>({
-        queryKey: ["analysis", "allowed-tasks"],
-        queryFn: fetchTasks,
+        queryKey: ["analysis", "allowed-tasks", candidatePayload],
+        queryFn: () => fetchTasks(candidatePayload),
+        placeholderData: keepPreviousData,
         refetchInterval: 1000,
     });
 

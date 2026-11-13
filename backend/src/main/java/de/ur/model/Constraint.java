@@ -26,11 +26,20 @@ public class Constraint {
         if (this.status == ConstraintStatus.PERMANENT_VIOLATION) {
             return;
         }
-        // Templates like EXISTENCE, RESPONDED_EXISTENCE are satisfied permanently once fulfilled.
-        // Recurring templates (RESPONSE, etc.) create a new obligation on each activation.
-        if (this.status == ConstraintStatus.FULFILLED && this.type != null && this.type.isFulfilledPermanent()) {
+        if (this.status == ConstraintStatus.FULFILLED && isFulfillmentFinal()) {
             return;
         }
         this.status = status;
+    }
+
+    public boolean isFulfillmentFinal() {
+        if (type == null) {
+            return false;
+        }
+        return switch (type) {
+            case EXISTENCE, NOT_EXISTENCE -> true;
+            case PRECEDENCE, RESPONDED_EXISTENCE -> withinPeriod == null && correlationCondition == null;
+            default -> false;
+        };
     }
 }

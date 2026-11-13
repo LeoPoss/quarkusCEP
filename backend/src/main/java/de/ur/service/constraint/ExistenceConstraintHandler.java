@@ -21,7 +21,7 @@ public class ExistenceConstraintHandler extends BaseConstraintHandler {
                 WHERE name = '%s' AND type = 'TARGET'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.FULFILLMENT, false);
+        deploy(constraint, query, StatementType.FULFILLMENT);
     }
 
     @Override
@@ -34,7 +34,7 @@ public class ExistenceConstraintHandler extends BaseConstraintHandler {
                      every a=GenericEvent() -> (timer:interval(0 sec) and not GenericEvent())
                  ];""".formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
@@ -51,7 +51,7 @@ public class ExistenceConstraintHandler extends BaseConstraintHandler {
                     """.formatted(name, name, constraint.getWithinPeriod(), name);
 
 
-            deploy(constraint, query, StatementType.PERMANENT_VIOLATION, true);
+            deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
         }
     }
 }

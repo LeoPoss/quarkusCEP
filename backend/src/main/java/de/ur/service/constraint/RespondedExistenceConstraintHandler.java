@@ -15,45 +15,64 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
     @Override
     public void createFulfillmentQuery(Constraint constraint) {
         String name = constraint.getName();
+        if (looksBack(constraint)) {
+            deploy(constraint, "SELECT a.id, a.name, a.type, a.timestamp as timestamp "
+                    + fromLookBack(constraint, "a", ""), StatementType.FULFILLMENT);
+
+            String within = constraint.getWithinPeriod() != null
+                    ? " where timer:within(%d sec)".formatted(constraint.getWithinPeriod()) : "";
+            String answered = """
+                    SELECT b.id, b.name, b.type, b.timestamp as timestamp
+                    FROM pattern [
+                        every a=constraintStatus(type='OPEN', name='%1$s')
+                        -> (b=constraintStatus(type='TARGET', name='%1$s'%2$s)%3$s)
+                    ]
+                    """.formatted(name, targetCorrelation(constraint), within);
+
+            deploy(constraint, answered, StatementType.FULFILLMENT);
+            return;
+        }
         String query = """
                 SELECT a.id, a.name, a.type, a.timestamp as timestamp
                 FROM pattern [
                     every (
                         b=constraintStatus(type='TARGET', name='%1$s')
-                        -> a=constraintStatus(type='ACTIVATION', name='%1$s'%2$s)
+                        -> a=constraintStatus(type='ACTIVATION', name='%1$s')
                     )
                 ]
-                """.formatted(name, activationCorrelation(constraint, "b"));
+                """.formatted(name);
 
-        deploy(constraint, query, StatementType.FULFILLMENT, true);
+        deploy(constraint, query, StatementType.FULFILLMENT);
 
 
-        // Also need to handle the case when B happens after A
         String query2 = """
                 SELECT b.id, b.name, b.type, b.timestamp as timestamp
                 FROM pattern [
                     every a=constraintStatus(type='ACTIVATION', name='%1$s')
-                    -> b=constraintStatus(type='TARGET', name='%1$s'%2$s)
+                    -> b=constraintStatus(type='TARGET', name='%1$s')
                 ]
-                """.formatted(name, targetCorrelation(constraint));
+                """.formatted(name);
 
-        deploy(constraint, query2, StatementType.FULFILLMENT, true);
+        deploy(constraint, query2, StatementType.FULFILLMENT);
     }
 
     @Override
     public void createTemporaryViolationQuery(Constraint constraint) {
         String name = constraint.getName();
-        String query = """
+        String query = looksBack(constraint)
+                ? "INSERT INTO constraintStatus SELECT a.id as id, a.name as name, 'OPEN' as type, "
+                        + "a.timestamp as timestamp, a.payload as payload " + fromLookBack(constraint, "a", "NOT ")
+                : """
                 SELECT id, name, type, timestamp
                 FROM constraintStatus
                 WHERE name = '%s' AND type = 'ACTIVATION'
                 """.formatted(name);
 
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION, false);
+        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
-        // Responded existence doesn't have a permanent violation
+        deployDeadline(constraint, "OPEN");
     }
 }

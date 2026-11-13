@@ -37,11 +37,9 @@ public class AutoExecuteListener implements UpdateListener {
         Map<String, String> targetPayload = parseAndInterpolatePayload(
                 constraint.getAutoExecutePayload(), extractTriggerPayload(newEvents[0]));
 
-        // Add source=autoexecute and constraint name if not present
         targetPayload.putIfAbsent("source", "autoexecute");
         targetPayload.putIfAbsent("constraint", name);
 
-        // If target condition param has been set in request, also make sure it exists
         if (targetCondition.param() != null && !targetCondition.param().isBlank()) {
             targetPayload.putIfAbsent(targetCondition.param(), targetCondition.value());
         }
@@ -100,7 +98,6 @@ public class AutoExecuteListener implements UpdateListener {
         }
         interpolated = interpolated.replace("${timestamp}", String.valueOf(System.currentTimeMillis()));
 
-        // Try JSON
         try {
             Map<String, Object> map = objectMapper.readValue(interpolated, new TypeReference<Map<String, Object>>() {});
             for (Map.Entry<String, Object> entry : map.entrySet()) {
@@ -111,7 +108,6 @@ public class AutoExecuteListener implements UpdateListener {
             log.debug("Failed to parse payload as JSON, falling back to comma-separated format: {}", e.getMessage());
         }
 
-        // Try comma-separated
         String[] pairs = interpolated.split(",");
         for (String pair : pairs) {
             String[] kv = pair.split("=");

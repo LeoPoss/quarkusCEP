@@ -13,6 +13,9 @@ public interface Hypothesis {
     /** A matching activation occurred anywhere before. */
     boolean activationSeen();
 
+    /** A matching activation occurred at most the given number of seconds ago. */
+    boolean activationSeenWithin(long seconds);
+
     /** The latest task in the trace is a matching activation. */
     boolean lastTaskIsActivation();
 
