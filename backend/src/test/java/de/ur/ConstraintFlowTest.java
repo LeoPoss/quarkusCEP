@@ -838,6 +838,25 @@ class ConstraintFlowTest {
         assertStatus("p", "PERMANENT_VIOLATION");
     }
 
+    @Test
+    void eventAndEnforcementRequestsAreValidated() {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        given().contentType(ContentType.JSON).body(Map.of("payload", Map.of("k", "v")))
+                .post("/esper/event").then().statusCode(400);
+        given().contentType(ContentType.JSON).body(List.of(Map.of("eventType", "A"), Map.of()))
+                .post("/esper/events/batch").then().statusCode(400);
+        given().get("/esper/trace").then().body("size()", is(0));
+
+        given().contentType(ContentType.JSON)
+                .body(Map.of("signalType", "S", "actionEventType", "T", "conditionParam", "x",
+                        "conditionOperator", ">", "conditionValue", "1", "durationSeconds", 1))
+                .post("/esper/enforcement").then().statusCode(400);
+        given().contentType(ContentType.JSON)
+                .body(Map.of("name", "r", "signalType", "S", "actionEventType", "T", "conditionParam", "x",
+                        "conditionValue", "1", "durationSeconds", 1))
+                .post("/esper/enforcement").then().statusCode(400);
+    }
+
     private static void assertTaskSafety(String task, String id, boolean expectedUnsafe) {
         given().queryParam("id", id).get("/analysis/allowed-tasks").then()
                 .body("find { it.task == '" + task + "' }.isUnsafe", is(expectedUnsafe));

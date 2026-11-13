@@ -14,14 +14,7 @@ public class ExistenceConstraintHandler extends BaseConstraintHandler {
 
     @Override
     public void createFulfillmentQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String query = """
-                SELECT id, name, type, timestamp
-                FROM constraintStatus
-                WHERE name = '%s' AND type = 'TARGET'
-                """.formatted(name);
-
-        deploy(constraint, query, StatementType.FULFILLMENT);
+        deploy(constraint, statusQuery(constraint, "TARGET"), StatementType.FULFILLMENT);
     }
 
     @Override

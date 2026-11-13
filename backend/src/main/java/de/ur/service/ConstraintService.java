@@ -45,7 +45,7 @@ public class ConstraintService {
         constraints.clear();
     }
 
-    public void setupConstraint(ConstraintType type, ConstraintRequest request) {
+    public synchronized void setupConstraint(ConstraintType type, ConstraintRequest request) {
         String name = request.name();
         Long withinPeriod = request.timer();
         CorrelationCondition correlationCondition = EplQueryHelper.isCorrelationValid(request.correlationCondition())

@@ -14,14 +14,7 @@ public class NotPrecedenceConstraintHandler extends BaseConstraintHandler {
 
     @Override
     public void createFulfillmentQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String query = """
-                SELECT id, name, type, timestamp
-                FROM constraintStatus
-                WHERE name = '%s' AND type = 'TARGET'
-                """.formatted(name);
-
-        deploy(constraint, query, StatementType.FULFILLMENT);
+        deploy(constraint, statusQuery(constraint, "TARGET"), StatementType.FULFILLMENT);
 
     }
 
@@ -31,15 +24,7 @@ public class NotPrecedenceConstraintHandler extends BaseConstraintHandler {
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String within = constraint.getWithinPeriod() != null
-                ? " where timer:within(%d sec)".formatted(constraint.getWithinPeriod()) : "";
-        String query = """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [every a=constraintStatus(type='ACTIVATION', name='%s') -> (b=constraintStatus(type='TARGET', name='%s'%s)%s)]
-                """.formatted(name, name, targetCorrelation(constraint), within);
-
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
+        deploy(constraint, answeredQuery(constraint, true), StatementType.PERMANENT_VIOLATION);
     }
 
     @Override

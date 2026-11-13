@@ -32,30 +32,12 @@ public class NotResponseConstraintHandler extends BaseConstraintHandler {
 
     @Override
     public void createTemporaryViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String query = """
-                SELECT id, name, type, timestamp
-                FROM constraintStatus
-                WHERE name = '%s' AND type = 'ACTIVATION'
-                """.formatted(name);
-
-        deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
+        deploy(constraint, statusQuery(constraint, "ACTIVATION"), StatementType.TEMPORARY_VIOLATION);
     }
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String within = constraint.getWithinPeriod() != null
-                ? " where timer:within(%d sec)".formatted(constraint.getWithinPeriod()) : "";
-        String query = """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM PATTERN [
-                    every a=constraintStatus(type='ACTIVATION', name='%s')
-                    -> (b=constraintStatus(type='TARGET', name='%s'%s)%s)
-                ]
-                """.formatted(name, name, targetCorrelation(constraint), within);
-
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
+        deploy(constraint, answeredQuery(constraint, true), StatementType.PERMANENT_VIOLATION);
     }
 
     @Override

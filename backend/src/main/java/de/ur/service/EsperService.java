@@ -70,11 +70,11 @@ public class EsperService {
     }
 
     public void sendEvent(Object event) {
-        if (runtime == null) {
-            return;
-        }
         eventLock.readLock().lock();
         try {
+            if (runtime == null) {
+                return;
+            }
             runtime.getEventService().sendEventBean(event, event.getClass().getSimpleName());
         } finally {
             eventLock.readLock().unlock();
@@ -127,14 +127,19 @@ public class EsperService {
     }
 
     public void reset() {
-        if (runtime != null) {
-            runtime.destroy();
-        }
-        retired.clear();
+        eventLock.writeLock().lock();
+        try {
+            if (runtime != null) {
+                runtime.destroy();
+            }
+            retired.clear();
 
-        Configuration configuration = new Configuration();
-        configureEventTypes(configuration);
-        runtime = EPRuntimeProvider.getDefaultRuntime(configuration);
+            Configuration configuration = new Configuration();
+            configureEventTypes(configuration);
+            runtime = EPRuntimeProvider.getDefaultRuntime(configuration);
+        } finally {
+            eventLock.writeLock().unlock();
+        }
         log.info("Esper runtime has been reset and reinitialized");
     }
 }

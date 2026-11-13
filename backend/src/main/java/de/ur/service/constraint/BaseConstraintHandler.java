@@ -108,6 +108,26 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
                 && !EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition());
     }
 
+    protected String statusQuery(Constraint constraint, String type) {
+        return """
+                SELECT id, name, type, timestamp
+                FROM constraintStatus
+                WHERE name = '%s' AND type = '%s'
+                """.formatted(constraint.getName(), type);
+    }
+
+    protected String answeredQuery(Constraint constraint, boolean timeCondition) {
+        String within = timeCondition && constraint.getWithinPeriod() != null
+                ? " where timer:within(%d sec)".formatted(constraint.getWithinPeriod()) : "";
+        return """
+                SELECT b.id, b.name, b.type, b.timestamp as timestamp
+                FROM PATTERN [
+                    every a=constraintStatus(type='ACTIVATION', name='%1$s')
+                    -> (b=constraintStatus(type='TARGET', name='%1$s'%2$s)%3$s)
+                ]
+                """.formatted(constraint.getName(), targetCorrelation(constraint), within);
+    }
+
     protected static boolean looksBack(Constraint constraint) {
         return constraint.getWithinPeriod() != null || constraint.getCorrelationCondition() != null;
     }

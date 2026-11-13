@@ -45,28 +45,15 @@ public class RespondedExistenceConstraintHandler extends BaseConstraintHandler {
         deploy(constraint, query, StatementType.FULFILLMENT);
 
 
-        String query2 = """
-                SELECT b.id, b.name, b.type, b.timestamp as timestamp
-                FROM pattern [
-                    every a=constraintStatus(type='ACTIVATION', name='%1$s')
-                    -> b=constraintStatus(type='TARGET', name='%1$s')
-                ]
-                """.formatted(name);
-
-        deploy(constraint, query2, StatementType.FULFILLMENT);
+        deploy(constraint, answeredQuery(constraint, false), StatementType.FULFILLMENT);
     }
 
     @Override
     public void createTemporaryViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
         String query = looksBack(constraint)
                 ? "INSERT INTO constraintStatus SELECT a.id as id, a.name as name, 'OPEN' as type, "
                         + "a.timestamp as timestamp, a.payload as payload " + fromLookBack(constraint, "a", "NOT ")
-                : """
-                SELECT id, name, type, timestamp
-                FROM constraintStatus
-                WHERE name = '%s' AND type = 'ACTIVATION'
-                """.formatted(name);
+                : statusQuery(constraint, "ACTIVATION");
 
         deploy(constraint, query, StatementType.TEMPORARY_VIOLATION);
     }

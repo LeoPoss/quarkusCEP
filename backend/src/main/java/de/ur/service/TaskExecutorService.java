@@ -1,6 +1,5 @@
 package de.ur.service;
 
-import de.ur.model.GenericEvent;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +16,7 @@ public class TaskExecutorService {
 
     private final TraceService traceService;
 
-    private final EsperService esperService;
+    private final EventService eventService;
 
     private ScheduledExecutorService executor = Executors.newScheduledThreadPool(2);
 
@@ -28,21 +27,16 @@ public class TaskExecutorService {
         traceService.logExecution("START", constraintName, taskName, msgStart, payload);
 
         executor.schedule(() -> {
-            String msgEnd = String.format("Automatically completed task '%s'.", taskName);
-            log.info(msgEnd);
-            traceService.logExecution("COMPLETE", constraintName, taskName, msgEnd, payload);
+            try {
+                String msgEnd = String.format("Automatically completed task '%s'.", taskName);
+                log.info(msgEnd);
+                traceService.logExecution("COMPLETE", constraintName, taskName, msgEnd, payload);
 
-            GenericEvent targetEvent = new GenericEvent(
-                UUID.randomUUID().toString(),
-                taskName,
-                System.nanoTime(),
-                payload != null ? new HashMap<>(payload) : new HashMap<>(),
-                true
-            );
-                
-            traceService.addToTrace(taskName, targetEvent.getPayload());
-            esperService.sendEvent(targetEvent);
-            log.info("Task '{}' event injected into Esper stream for constraint '{}'.", taskName, constraintName);
+                eventService.ingest(taskName, payload != null ? new HashMap<>(payload) : new HashMap<>(), true);
+                log.info("Task '{}' event injected into Esper stream for constraint '{}'.", taskName, constraintName);
+            } catch (RuntimeException e) {
+                log.error("Task '{}' of constraint '{}' failed", taskName, constraintName, e);
+            }
         }, 2, TimeUnit.SECONDS);
     }
 

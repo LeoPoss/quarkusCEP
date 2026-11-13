@@ -14,14 +14,7 @@ public class NotExistenceConstraintHandler extends BaseConstraintHandler {
 
     @Override
     public void createPermanentViolationQuery(Constraint constraint) {
-        String name = constraint.getName();
-        String query = """
-                SELECT id, name, type, timestamp
-                FROM constraintStatus
-                WHERE name = '%s' AND type = 'TARGET'
-                """.formatted(name);
-
-        deploy(constraint, query, StatementType.PERMANENT_VIOLATION);
+        deploy(constraint, statusQuery(constraint, "TARGET"), StatementType.PERMANENT_VIOLATION);
     }
 
 

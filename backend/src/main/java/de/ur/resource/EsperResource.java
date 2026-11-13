@@ -2,11 +2,12 @@ package de.ur.resource;
 
 import com.espertech.esper.common.client.EventBean;
 import com.espertech.esper.runtime.client.EPStatement;
-import de.ur.model.GenericEvent;
+import de.ur.dto.EventRequest;
 import de.ur.service.AnalyzerService;
 import de.ur.service.ConstraintService;
 import de.ur.service.EnforcementService;
 import de.ur.service.EsperService;
+import de.ur.service.EventService;
 import de.ur.service.TaskExecutorService;
 import de.ur.service.TraceService;
 import jakarta.ws.rs.*;
@@ -22,7 +23,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Path("/esper")
 @Produces(MediaType.APPLICATION_JSON)
@@ -36,6 +36,7 @@ public class EsperResource {
     private final EnforcementService enforcementService;
     private final TraceService traceService;
     private final TaskExecutorService taskExecutorService;
+    private final EventService eventService;
 
     @GET
     public Response getDeployments() {
@@ -84,49 +85,45 @@ public class EsperResource {
 
     @POST
     @Path("/event")
-    public Response sendEvent(Map<String, Object> event) {
+    public Response sendEvent(EventRequest event) {
         log.info("Received event: {}", event);
+        validate(event);
         processSingleEvent(event);
         return Response.ok(Map.of("status", "Event sent successfully")).build();
     }
 
     @POST
     @Path("/events/batch")
-    public Response receiveEventBatch(List<Map<String, Object>> events) {
+    public Response receiveEventBatch(List<EventRequest> events) {
         if (events == null || events.isEmpty()) {
             throw new IllegalArgumentException("Event list cannot be null or empty");
         }
         log.debug("Received event batch of size: {}", events.size());
-        for (Map<String, Object> event : events) {
+        events.forEach(EsperResource::validate);
+        for (EventRequest event : events) {
             processSingleEvent(event);
         }
         return Response.ok(Map.of("status", "Batch of " + events.size() + " events sent successfully")).build();
     }
 
-    private void processSingleEvent(Map<String, Object> event) {
-        Map<String, String> payload = null;
-        Object payloadObj = event.get("payload");
+    private static void validate(EventRequest event) {
+        if (event == null || event.eventType() == null || event.eventType().isBlank()) {
+            throw new IllegalArgumentException("eventType is required");
+        }
+    }
 
-        if (payloadObj instanceof Map<?, ?> map) {
-            payload = map.entrySet().stream()
-                    .collect(Collectors.toMap(
-                            e -> e.getKey().toString(),
-                            e -> e.getValue() != null ? e.getValue().toString() : null
-                    ));
+    private void processSingleEvent(EventRequest event) {
+        Map<String, String> payload = null;
+        if (event.payload() != null) {
+            payload = new HashMap<>();
+            for (var entry : event.payload().entrySet()) {
+                payload.put(entry.getKey(), entry.getValue() != null ? entry.getValue().toString() : null);
+            }
         }
 
-        String eventType = String.valueOf(event.get("eventType"));
+        String eventType = event.eventType();
         boolean isTask = constraintService.getKnownEvents().contains(eventType);
-        GenericEvent genericEvent = new GenericEvent(
-                UUID.randomUUID().toString(),
-                eventType,
-                System.nanoTime(),
-                payload,
-                isTask
-        );
-
         if (isTask) {
-            traceService.addToTrace(eventType, payload);
             traceService.logExecution("COMPLETE", "Manual UI", eventType, "Manually completed task '" + eventType + "'.", payload);
         }
 
@@ -134,7 +131,7 @@ public class EsperResource {
             analyzerService.updateSignalState(eventType, payload);
         }
 
-        esperService.sendEvent(genericEvent);
+        eventService.ingest(eventType, payload, isTask);
     }
 
     @POST
@@ -168,9 +165,6 @@ public class EsperResource {
     @POST
     @Path("/enforcement")
     public Response createEnforcementRule(EnforcementRuleRequest request) {
-        if (request.signalType == null || request.actionEventType == null) {
-            throw new IllegalArgumentException("signalType and actionEventType are required");
-        }
         var rule = enforcementService.createRule(
                 request.name,
                 request.signalType, request.conditionParam,

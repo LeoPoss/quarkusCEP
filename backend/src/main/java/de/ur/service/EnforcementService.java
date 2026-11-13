@@ -1,7 +1,6 @@
 package de.ur.service;
 
 import de.ur.model.EnforcementRule;
-import de.ur.model.GenericEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +15,7 @@ public class EnforcementService {
 
     private final EsperService esperService;
 
-    private final TraceService traceService;
+    private final EventService eventService;
 
     private final Map<String, EnforcementRule> rules = new ConcurrentHashMap<>();
     private final Map<String, String> deploymentIds = new ConcurrentHashMap<>();
@@ -24,6 +23,12 @@ public class EnforcementService {
     public EnforcementRule createRule(String name, String signalType,
                                        String conditionParam, String conditionOperator, String conditionValue,
                                        long durationSeconds, String actionEventType) {
+        for (String required : new String[]{name, signalType, conditionParam, conditionOperator, conditionValue, actionEventType}) {
+            if (required == null || required.isBlank()) {
+                throw new IllegalArgumentException("name, signalType, conditionParam, conditionOperator, "
+                        + "conditionValue and actionEventType are required");
+            }
+        }
         if (rules.containsKey(name)) {
             throw new AlreadyExistsException("Enforcement rule '" + name + "' already exists");
         }
@@ -73,14 +78,7 @@ public class EnforcementService {
         payload.put("source", "enforcement");
         payload.put("rule", rule.getName());
 
-        GenericEvent event = new GenericEvent(
-                UUID.randomUUID().toString(), rule.getActionEventType(),
-                System.nanoTime(), payload, true
-        );
-
-        traceService.addToTrace(rule.getActionEventType(), payload);
-
-        esperService.sendEvent(event);
+        eventService.ingest(rule.getActionEventType(), payload, true);
         rule.setLastFiredAt(System.currentTimeMillis());
     }
 
