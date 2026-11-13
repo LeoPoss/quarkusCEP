@@ -3,10 +3,15 @@ package de.ur.service.constraint;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
-import jakarta.enterprise.context.ApplicationScoped;
+import de.ur.service.EsperService;
+import jakarta.inject.Singleton;
 
-@ApplicationScoped
+@Singleton
 public class PrecedenceConstraintHandler extends BaseConstraintHandler {
+    PrecedenceConstraintHandler(EsperService esperService) {
+        super(esperService);
+    }
+
     @Override
     public ConstraintType getType() {
         return ConstraintType.PRECEDENCE;

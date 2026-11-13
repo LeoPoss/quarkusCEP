@@ -360,7 +360,7 @@ class StlSignalTest {
                 .body(Map.of("name", "overheat_rule", "signalType", "Temp", "conditionParam", "value",
                         "conditionOperator", ">", "conditionValue", "100", "durationSeconds", 1,
                         "actionEventType", "EmergencyShutdown"))
-                .post("/esper/enforcement").then().statusCode(200);
+                .post("/esper/enforcement").then().statusCode(201);
         // Duplicate rule name is rejected with 409
         given().contentType(ContentType.JSON)
                 .body(Map.of("name", "overheat_rule", "signalType", "Temp", "conditionParam", "value",

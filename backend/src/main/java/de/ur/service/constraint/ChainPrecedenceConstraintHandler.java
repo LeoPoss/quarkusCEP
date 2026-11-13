@@ -4,10 +4,15 @@ import de.ur.model.Constraint;
 import de.ur.model.ConstraintType;
 import de.ur.model.StatementType;
 import de.ur.service.EplQueryHelper;
-import jakarta.enterprise.context.ApplicationScoped;
+import de.ur.service.EsperService;
+import jakarta.inject.Singleton;
 
-@ApplicationScoped
+@Singleton
 public class ChainPrecedenceConstraintHandler extends BaseConstraintHandler {
+    ChainPrecedenceConstraintHandler(EsperService esperService) {
+        super(esperService);
+    }
+
     @Override
     public ConstraintType getType() {
         return ConstraintType.CHAIN_PRECEDENCE;

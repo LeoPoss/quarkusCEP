@@ -327,7 +327,7 @@ class ConstraintFlowTest {
         assertStatus("cr", "FULFILLED");
         assertStatus("cp", "FULFILLED");
         given().get("/esper/trace").then().body("eventType", contains("A", "B", "A", "B"));
-        given().get("/esper/knownEvents").then().body("$", containsInAnyOrder("A", "B"));
+        given().get("/esper/known-events").then().body("$", containsInAnyOrder("A", "B"));
         assertFalse(given().get("/esper").then().extract().jsonPath().getList("$").isEmpty());
     }
 
@@ -397,7 +397,7 @@ class ConstraintFlowTest {
         given().contentType(ContentType.JSON)
                 .body(Map.of("name", "cool", "signalType", "temp", "conditionParam", "value", "conditionOperator", ">",
                         "conditionValue", "30", "durationSeconds", 1, "actionEventType", "Cool"))
-                .post("/esper/enforcement").then().statusCode(200);
+                .post("/esper/enforcement").then().statusCode(201);
 
         given().contentType(ContentType.JSON).body(Map.of("eventType", "temp", "payload", Map.of("value", "35")))
                 .post("/esper/event").then().statusCode(200);

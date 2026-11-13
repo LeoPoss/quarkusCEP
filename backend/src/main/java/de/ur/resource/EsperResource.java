@@ -2,20 +2,20 @@ package de.ur.resource;
 
 import com.espertech.esper.common.client.EventBean;
 import com.espertech.esper.runtime.client.EPStatement;
+import de.ur.dto.DeployStatementRequest;
+import de.ur.dto.EnforcementRuleRequest;
 import de.ur.dto.EventRequest;
-import de.ur.service.AnalyzerService;
 import de.ur.service.ConstraintService;
 import de.ur.service.EnforcementService;
 import de.ur.service.EsperService;
 import de.ur.service.EventService;
-import de.ur.service.TaskExecutorService;
+import de.ur.service.ResetService;
+import de.ur.service.SignalStateService;
 import de.ur.service.TraceService;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Instant;
@@ -32,15 +32,15 @@ import java.util.UUID;
 public class EsperResource {
     private final EsperService esperService;
     private final ConstraintService constraintService;
-    private final AnalyzerService analyzerService;
+    private final SignalStateService signalStateService;
     private final EnforcementService enforcementService;
     private final TraceService traceService;
-    private final TaskExecutorService taskExecutorService;
+    private final ResetService resetService;
     private final EventService eventService;
 
     @GET
     public Response getDeployments() {
-        return Response.ok(esperService.getRuntime().getDeploymentService().getDeployments()).build();
+        return Response.ok(esperService.getDeploymentIds()).build();
     }
 
     @GET
@@ -50,7 +50,7 @@ public class EsperResource {
     }
 
     @GET
-    @Path("/knownEvents")
+    @Path("/known-events")
     public Response getKnownEvents() {
         return Response.ok(constraintService.getKnownEvents()).build();
     }
@@ -58,15 +58,15 @@ public class EsperResource {
     @GET
     @Path("/signals")
     public Response getSignalStates() {
-        return Response.ok(analyzerService.getAllSignalStates()).build();
+        return Response.ok(signalStateService.getAll()).build();
     }
 
     @POST
     @Path("/deploy")
     public Response deployStatement(DeployStatementRequest request) {
-        EPStatement statements = esperService.deployStatements(UUID.randomUUID().toString(), request.getEplStatement());
+        EPStatement statements = esperService.deployStatements(UUID.randomUUID().toString(), request.eplStatement());
 
-        if (request.isAddListener()) {
+        if (request.addListener()) {
             statements.addListener((newEvents, oldEvents, s, r) -> {
                 if (newEvents != null) {
                     for (EventBean newEvent : newEvents) {
@@ -128,7 +128,7 @@ public class EsperResource {
         }
 
         if (constraintService.getKnownSignals().contains(eventType)) {
-            analyzerService.updateSignalState(eventType, payload);
+            signalStateService.update(eventType, payload);
         }
 
         eventService.ingest(eventType, payload, isTask);
@@ -137,13 +137,7 @@ public class EsperResource {
     @POST
     @Path("/reset")
     public Response resetEsper() {
-        // Rules and pending tasks first: both still refer to the old runtime
-        enforcementService.reset();
-        taskExecutorService.reset();
-        esperService.reset();
-        constraintService.resetConstraints();
-        traceService.reset();
-        analyzerService.resetSignalTracking();
+        resetService.resetAll();
         return Response.ok(Map.of(
                 "status", "Esper engine has been reset and reinitialized",
                 "timestamp", Instant.now()
@@ -166,12 +160,12 @@ public class EsperResource {
     @Path("/enforcement")
     public Response createEnforcementRule(EnforcementRuleRequest request) {
         var rule = enforcementService.createRule(
-                request.name,
-                request.signalType, request.conditionParam,
-                request.conditionOperator, request.conditionValue,
-                request.durationSeconds, request.actionEventType
+                request.name(),
+                request.signalType(), request.conditionParam(),
+                request.conditionOperator(), request.conditionValue(),
+                request.durationSeconds(), request.actionEventType()
         );
-        return Response.ok(rule).build();
+        return Response.status(Response.Status.CREATED).entity(rule).build();
     }
 
     @DELETE
@@ -179,24 +173,5 @@ public class EsperResource {
     public Response removeEnforcementRule(@PathParam("name") String name) {
         enforcementService.removeRule(name);
         return Response.ok(Map.of("status", "Rule removed")).build();
-    }
-
-    @Setter
-    @Getter
-    public static class DeployStatementRequest {
-        private String eplStatement;
-        private boolean addListener;
-    }
-
-    @Setter
-    @Getter
-    public static class EnforcementRuleRequest {
-        private String name;
-        private String signalType;
-        private String conditionParam;
-        private String conditionOperator;
-        private String conditionValue;
-        private long durationSeconds;
-        private String actionEventType;
     }
 }

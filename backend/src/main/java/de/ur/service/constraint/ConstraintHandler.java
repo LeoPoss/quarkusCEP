@@ -1,5 +1,6 @@
 package de.ur.service.constraint;
 
+import com.espertech.esper.runtime.client.EPStatement;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintCondition;
 import de.ur.model.ConstraintType;
@@ -9,7 +10,7 @@ import de.ur.model.StatementType;
 public interface ConstraintHandler {
     ConstraintType getType();
 
-    void createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition);
+    EPStatement createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition);
 
     default void createFulfillmentQuery(Constraint constraint) {
     }

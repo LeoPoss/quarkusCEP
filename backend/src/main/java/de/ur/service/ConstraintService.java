@@ -81,10 +81,11 @@ public class ConstraintService {
         Event targetEvent = constraint.getTargetEvent();
 
         if (activationEvent != null) {
-            handler.createDetectionQuery(StatementType.ACTIVATION, constraint, activationEvent, safeActivationCondition);
+            var activation = handler.createDetectionQuery(StatementType.ACTIVATION, constraint, activationEvent, safeActivationCondition);
 
             if (constraint.isAutoExecute() && targetEvent != null) {
-                attachAutoExecute(constraint, safeTargetCondition);
+                log.info("Setting up auto-execute for '{}': target='{}'", constraint.getName(), targetEvent.name());
+                activation.addListener(new AutoExecuteListener(constraint, safeTargetCondition, taskExecutorService, objectMapper));
             }
         }
 
@@ -102,22 +103,5 @@ public class ConstraintService {
             return null;
         }
         return new Event(eventName, "task".equalsIgnoreCase(eventType) ? Event.EventType.TASK : Event.EventType.SIGNAL);
-    }
-
-    private void attachAutoExecute(Constraint constraint, ConstraintCondition targetCondition) {
-        String name = constraint.getName();
-        log.info("Setting up auto-execute for '{}': target='{}'", name, constraint.getTargetEvent().name());
-        for (var s : constraint.getEplStatements()) {
-            if (s.type() == StatementType.ACTIVATION) {
-                var stmt = esperService.getRuntime().getDeploymentService()
-                        .getStatement(s.deploymentId(), name + "_activation");
-                if (stmt != null) {
-                    stmt.addListener(new AutoExecuteListener(constraint, targetCondition, taskExecutorService, objectMapper));
-                    log.info("Auto-execute listener attached for '{}'", name);
-                } else {
-                    log.warn("Could not find ACTIVATION statement for auto-execute '{}'", name);
-                }
-            }
-        }
     }
 }

@@ -11,7 +11,6 @@ import de.ur.model.StatementType;
 import de.ur.service.EsperService;
 import de.ur.service.EplQueryHelper;
 import de.ur.service.GenericStatusUpdateListener;
-import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -20,11 +19,14 @@ import java.util.StringJoiner;
 
 @Slf4j
 public abstract class BaseConstraintHandler implements ConstraintHandler {
-    @Inject
-    protected EsperService esperService;
+    private final EsperService esperService;
+
+    protected BaseConstraintHandler(EsperService esperService) {
+        this.esperService = esperService;
+    }
 
     @Override
-    public void createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition) {
+    public EPStatement createDetectionQuery(StatementType type, Constraint constraint, Event event, ConstraintCondition condition) {
         String name = constraint.getName();
         CorrelationCondition correlation = constraint.getCorrelationCondition();
         if (condition.timer() == null) {
@@ -52,7 +54,7 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
 
             query += " WHERE " + String.join(" AND ", conditions);
 
-            deploy(constraint, query, type);
+            return deploy(constraint, query, type);
         } else {
             StringJoiner selectClause = new StringJoiner(", ");
             selectClause.add("t1.id AS id");
@@ -88,7 +90,7 @@ public abstract class BaseConstraintHandler implements ConstraintHandler {
             
             query += "]";
 
-            deploy(constraint, query, type);
+            return deploy(constraint, query, type);
         }
 
     }

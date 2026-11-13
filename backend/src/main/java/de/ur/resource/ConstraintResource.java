@@ -2,6 +2,7 @@ package de.ur.resource;
 
 import de.ur.model.ConstraintType;
 import de.ur.dto.ConstraintRequest;
+import de.ur.dto.ConstraintResponse;
 import de.ur.service.ConstraintService;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
@@ -21,7 +22,7 @@ public class ConstraintResource {
 
     @GET
     public Response getAllConstraints() {
-        return Response.ok(constraintService.getConstraints().values()).build();
+        return Response.ok(constraintService.getConstraints().values().stream().map(ConstraintResponse::from).toList()).build();
     }
 
     @POST
@@ -48,19 +49,11 @@ public class ConstraintResource {
     }
 
     private static ConstraintType parseConstraintType(String type) {
-        return switch (type.toLowerCase()) {
-            case "existence" -> ConstraintType.EXISTENCE;
-            case "notexistence" -> ConstraintType.NOT_EXISTENCE;
-            case "response" -> ConstraintType.RESPONSE;
-            case "respondedexistence" -> ConstraintType.RESPONDED_EXISTENCE;
-            case "alternateresponse" -> ConstraintType.ALTERNATE_RESPONSE;
-            case "chainresponse" -> ConstraintType.CHAIN_RESPONSE;
-            case "precedence" -> ConstraintType.PRECEDENCE;
-            case "alternateprecedence" -> ConstraintType.ALTERNATE_PRECEDENCE;
-            case "chainprecedence" -> ConstraintType.CHAIN_PRECEDENCE;
-            case "notresponse" -> ConstraintType.NOT_RESPONSE;
-            case "notprecedence" -> ConstraintType.NOT_PRECEDENCE;
-            default -> throw new IllegalArgumentException("Unknown constraint type: " + type);
-        };
+        for (ConstraintType constraintType : ConstraintType.values()) {
+            if (constraintType.name().replace("_", "").equalsIgnoreCase(type)) {
+                return constraintType;
+            }
+        }
+        throw new IllegalArgumentException("Unknown constraint type: " + type);
     }
 }

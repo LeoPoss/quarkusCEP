@@ -1,17 +1,10 @@
 "use client";
 
-import {
-    toast,
-    Button,
-    Card,
-    Input,
-    Spinner,
-    Table,
-    Chip,
-} from "@heroui/react";
+import { toast, Button, Card, EmptyState, InputGroup, Skeleton, Spinner } from "@heroui/react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import type { Constraint } from "@/lib/types";
 
 interface TaskAnalysis {
     task: string;
@@ -24,15 +17,44 @@ const fetchTasks = async (candidatePayload: Record<string, string>): Promise<Tas
     return await api.get("analysis/allowed-tasks", { searchParams: candidatePayload }).json();
 };
 
+// Payload params a task is tested on: its conditions and correlation params
+function taskParams(constraints: Constraint[]) {
+    const params: Record<string, Set<string>> = {};
+
+    const add = (event: Constraint["activationEvent"], param?: string) => {
+        if (event?.type === "TASK" && param) (params[event.name] ??= new Set()).add(param);
+    };
+
+    for (const c of constraints) {
+        add(c.activationEvent, c.activationCondition?.param);
+        add(c.targetEvent, c.targetCondition?.param);
+        add(c.activationEvent, c.correlationCondition?.activationParam);
+        add(c.targetEvent, c.correlationCondition?.targetParam);
+    }
+
+    return params;
+}
+
 export default function TaskList() {
     const queryClient = useQueryClient();
-    const [taskPayloads, setTaskPayloads] = useState<Record<string, { key: string; value: string }>>({});
+    const [taskPayloads, setTaskPayloads] = useState<Record<string, Record<string, string>>>({});
 
-    const candidatePayload = Object.fromEntries(
-        Object.values(taskPayloads)
-            .filter((p) => p.key?.trim() && p.value?.trim())
-            .map((p) => [p.key.trim(), p.value.trim()]),
-    );
+    const { data: constraints = [] } = useQuery<Constraint[]>({
+        queryKey: ["constraints"],
+        queryFn: () => api.get("constraints").json(),
+        refetchInterval: 1000,
+    });
+
+    const params = taskParams(constraints);
+
+    const toPayload = (fields: Record<string, string>) =>
+        Object.fromEntries(
+            Object.entries(fields)
+                .filter(([, v]) => v.trim())
+                .map(([k, v]) => [k, v.trim()]),
+        );
+
+    const candidatePayload = toPayload(Object.assign({}, ...Object.values(taskPayloads)));
 
     const {
         data: tasks = [],
@@ -46,7 +68,13 @@ export default function TaskList() {
     });
 
     const executeTaskMutation = useMutation({
-        mutationFn: async ({ taskName, payload }: { taskName: string; payload?: Record<string, string> }) => {
+        mutationFn: async ({
+            taskName,
+            payload,
+        }: {
+            taskName: string;
+            payload?: Record<string, string>;
+        }) => {
             return await api.post("esper/event", {
                 json: { eventType: taskName, payload },
             });
@@ -55,13 +83,8 @@ export default function TaskList() {
             toast.success("Executed", {
                 description: taskName,
             });
-            queryClient.invalidateQueries({ queryKey: ["esper", "trace"] });
+            queryClient.invalidateQueries({ queryKey: ["esper"] });
             queryClient.invalidateQueries({ queryKey: ["analysis"] });
-            setTaskPayloads((prev) => {
-                const next = { ...prev };
-                delete next[taskName];
-                return next;
-            });
         },
         onError: (error: any) => {
             toast.danger("Failed", {
@@ -71,18 +94,30 @@ export default function TaskList() {
     });
 
     const handleExecute = (taskName: string) => {
-        const p = taskPayloads[taskName];
-        const payload = p?.key?.trim() && p?.value?.trim()
-            ? { [p.key.trim()]: p.value.trim() }
-            : undefined;
-        executeTaskMutation.mutate({ taskName, payload });
+        const payload = toPayload(taskPayloads[taskName] ?? {});
+        // Cleared on submit: clearing on success would wipe input typed while the request runs
+        setTaskPayloads((prev) => {
+            const next = { ...prev };
+            delete next[taskName];
+
+            return next;
+        });
+        executeTaskMutation.mutate({
+            taskName,
+            payload: Object.keys(payload).length > 0 ? payload : undefined,
+        });
     };
+
+    const setField = (taskName: string, param: string, value: string) =>
+        setTaskPayloads((prev) => ({ ...prev, [taskName]: { ...prev[taskName], [param]: value } }));
 
     if (loadingTasks) {
         return (
-            <Card className="h-full">
-                <Card.Content className="flex justify-center py-8">
-                    <Spinner size="sm" color="accent" />
+            <Card>
+                <Card.Content className="space-y-2">
+                    {[0, 1, 2].map((i) => (
+                        <Skeleton key={i} className="h-12 rounded-lg" />
+                    ))}
                 </Card.Content>
             </Card>
         );
@@ -90,153 +125,139 @@ export default function TaskList() {
 
     if (tasksError) {
         return (
-            <Card className="h-full">
-                <Card.Content className="text-danger">
-                    Error: {tasksError.message}
-                </Card.Content>
+            <Card>
+                <Card.Content className="text-danger">Error: {tasksError.message}</Card.Content>
             </Card>
         );
     }
 
     const uniqueTasks = Array.from(new Set(tasks.map((t) => t.task))).sort();
 
-    const getTaskState = (taskName: string) => {
-        const taskAnalysis = tasks.filter((t) => t.task === taskName);
-        const hasUnsafe = taskAnalysis.some((t) => t.isUnsafe);
-        return hasUnsafe ? "BLOCKED" : "READY";
-    };
+    const getRequirements = (taskName: string) =>
+        tasks
+            .filter((t) => t.task === taskName && t.isUnsafe)
+            .flatMap((t) => {
+                const constraint = t.violatedBy?.[0] ?? "unknown";
+                const conditions = Object.entries(t.unsafeConditions ?? {});
 
-    const getRestrictions = (taskName: string): { label: string; tooltip: string; count: number } | null => {
-        const taskAnalysis = tasks.filter((t) => t.task === taskName && t.isUnsafe);
-        if (taskAnalysis.length === 0) return null;
-
-        const lines: string[] = [];
-        for (const t of taskAnalysis) {
-            const constraintName = t.violatedBy?.[0] ?? "unknown";
-            if (t.unsafeConditions && Object.keys(t.unsafeConditions).length > 0) {
-                for (const [param, detail] of Object.entries(t.unsafeConditions)) {
-                    lines.push(`${param} ${detail} (from: ${constraintName})`);
-                }
-            } else {
-                lines.push(`Violates constraint: ${constraintName}`);
-            }
-        }
-
-        return {
-            label: lines.length === 1 ? "1 requirement" : `${lines.length} requirements`,
-            tooltip: lines.join("\n"),
-            count: lines.length,
-        };
-    };
+                return conditions.length > 0
+                    ? conditions.map(([param, detail]) => ({
+                          text: `needs ${param} ${detail}`,
+                          constraint,
+                      }))
+                    : [{ text: "would violate", constraint }];
+            });
 
     return (
-        <Card className="h-full">
+        <Card className="lg:h-full">
             <Card.Header>
                 <div className="flex items-center justify-between w-full">
-                    <Card.Title>Task Overview</Card.Title>
-                    <span className="text-xs text-default-500 font-mono">Total: {uniqueTasks.length}</span>
+                    <Card.Title>My Tasks</Card.Title>
+                    <span className="text-xs text-default-500 font-mono">{uniqueTasks.length}</span>
                 </div>
             </Card.Header>
-            <Card.Content className="p-0 overflow-auto">
-                <Table
-                    className="min-h-[300px]"
-                >
-                    <Table.ScrollContainer>
-                        <Table.Content aria-label="Task list">
-                            <Table.Header>
-                                <Table.Column isRowHeader className="bg-transparent border-b border-divider text-xs font-semibold text-default-500 font-mono py-3 px-4">Task</Table.Column>
-                                <Table.Column className="bg-transparent border-b border-divider text-xs font-semibold text-default-500 font-mono py-3 px-4">Status</Table.Column>
-                                <Table.Column className="bg-transparent border-b border-divider text-xs font-semibold text-default-500 font-mono py-3 px-4">Payload & Action</Table.Column>
-                                <Table.Column className="bg-transparent border-b border-divider text-xs font-semibold text-default-500 font-mono py-3 px-4">Requirements</Table.Column>
-                            </Table.Header>
-                            <Table.Body renderEmptyState={() => (
-                                <div className="py-8 text-center">
-                                    <p className="text-default-500 text-sm">No tasks defined yet</p>
-                                    <p className="text-xs text-default-400 mt-1">Create a constraint with activation/target events to register tasks.</p>
-                                </div>
-                            )}>
-                                {uniqueTasks.map((taskName) => {
-                                    const state = getTaskState(taskName);
-                                    const restrictions = getRestrictions(taskName);
-                                    const isEnabled = state === "READY";
+            <Card.Content className="space-y-4 lg:flex-1 lg:min-h-0 overflow-auto">
+                {uniqueTasks.length === 0 && (
+                    <EmptyState className="py-6 text-center">
+                        No tasks yet. Tasks appear once a constraint mentions them.
+                    </EmptyState>
+                )}
+                {[true, false].map((ready) => {
+                    const group = uniqueTasks.filter(
+                        (t) => (getRequirements(t).length === 0) === ready,
+                    );
 
-                                    return (
-                                        <Table.Row key={taskName} className="hover:bg-default-50 transition-colors">
-                                            <Table.Cell className="py-3 border-b border-divider/50 text-sm px-4">
-                                                <span className="font-mono font-medium text-foreground">{taskName}</span>
-                                            </Table.Cell>
-                                            <Table.Cell className="py-3 border-b border-divider/50 text-sm px-4">
-                                                <Chip
-                                                    variant="soft"
+                    if (group.length === 0) return null;
+
+                    return (
+                        <section key={String(ready)} className="space-y-2">
+                            {!ready && (
+                                <h3 className="text-xs font-medium text-default-500 uppercase tracking-wide">
+                                    Blocked <span className="font-mono">{group.length}</span>
+                                </h3>
+                            )}
+                            {group.map((taskName) => (
+                                <div
+                                    key={taskName}
+                                    data-testid={`task-${taskName}`}
+                                    data-state={ready ? "todo" : "blocked"}
+                                    className={`rounded-lg border px-4 py-3 space-y-2 ${ready ? "border-divider" : "border-divider bg-default-50 opacity-80"}`}
+                                >
+                                    <div className="flex items-center gap-3">
+                                        <span className="font-mono font-medium text-foreground">
+                                            {taskName}
+                                        </span>
+                                        {ready && (
+                                            <div className="ml-auto flex items-center gap-2">
+                                                {[...(params[taskName] ?? [])].map((param) => (
+                                                    <InputGroup
+                                                        key={param}
+                                                        variant="secondary"
+                                                        className="w-44"
+                                                    >
+                                                        <InputGroup.Prefix className="font-mono text-xs">
+                                                            {param}
+                                                        </InputGroup.Prefix>
+                                                        <InputGroup.Input
+                                                            aria-label={param}
+                                                            className="font-mono"
+                                                            value={
+                                                                taskPayloads[taskName]?.[param] ??
+                                                                ""
+                                                            }
+                                                            onChange={(e) =>
+                                                                setField(
+                                                                    taskName,
+                                                                    param,
+                                                                    e.target.value,
+                                                                )
+                                                            }
+                                                        />
+                                                    </InputGroup>
+                                                ))}
+                                                <Button
                                                     size="sm"
-                                                    color={state === "READY" ? "success" : "danger"}
+                                                    variant="primary"
+                                                    isPending={
+                                                        executeTaskMutation.isPending &&
+                                                        executeTaskMutation.variables?.taskName ===
+                                                            taskName
+                                                    }
+                                                    onPress={() => handleExecute(taskName)}
                                                 >
-                                                    {state}
-                                                </Chip>
-                                            </Table.Cell>
-                                            <Table.Cell className="py-3 border-b border-divider/50 text-sm px-4">
-                                                {isEnabled ? (
-                                                    <div className="flex items-center gap-2">
-                                                        <Input variant="secondary"
-                                                            placeholder="key"
-                                                            value={taskPayloads[taskName]?.key ?? ""}
-                                                            onChange={(e) =>
-                                                                setTaskPayloads((prev) => ({
-                                                                    ...prev,
-                                                                    [taskName]: { key: e.target.value, value: prev[taskName]?.value ?? "" },
-                                                                }))
-                                                            }
-                                                            className="w-20 font-mono"
-                                                        />
-                                                        <span className="text-default-300">=</span>
-                                                        <Input variant="secondary"
-                                                            placeholder="value"
-                                                            value={taskPayloads[taskName]?.value ?? ""}
-                                                            onChange={(e) =>
-                                                                setTaskPayloads((prev) => ({
-                                                                    ...prev,
-                                                                    [taskName]: { key: prev[taskName]?.key ?? "", value: e.target.value },
-                                                                }))
-                                                            }
-                                                            className="w-20 font-mono"
-                                                        />
-                                                        <Button
-                                                            size="sm"
-                                                            variant="primary"
-                                                            className="min-w-0 px-4"
-                                                            isPending={executeTaskMutation.isPending && executeTaskMutation.variables?.taskName === taskName}
-                                                            onPress={() => handleExecute(taskName)}
-                                                        >
-                                                            {({isPending}) => (
-                                                                <>
-                                                                    {isPending && <Spinner color="current" size="sm" />}
-                                                                    Complete Task
-                                                                </>
+                                                    {({ isPending }) => (
+                                                        <>
+                                                            {isPending && (
+                                                                <Spinner
+                                                                    color="current"
+                                                                    size="sm"
+                                                                />
                                                             )}
-                                                        </Button>
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-default-300 italic text-xs pl-2">Unavailable</span>
-                                                )}
-                                            </Table.Cell>
-                                            <Table.Cell className="py-3 border-b border-divider/50 text-sm px-4">
-                                                {restrictions ? (
-                                                    <div className="text-[10px] font-mono text-danger leading-tight space-y-0.5">
-                                                        {restrictions.tooltip.split("\n").map((line, i) => (
-                                                            <div key={i}>{line}</div>
-                                                        ))}
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-default-300 text-xs pl-2">-</span>
-                                                )}
-                                            </Table.Cell>
-                                        </Table.Row>
-                                    );
-                                })}
-                            </Table.Body>
-                        </Table.Content>
-                    </Table.ScrollContainer>
-                </Table>
+                                                            Complete Task
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            </div>
+                                        )}
+                                    </div>
+                                    {!ready && (
+                                        <ul className="text-xs space-y-0.5">
+                                            {getRequirements(taskName).map((r, i) => (
+                                                <li key={i} className="text-danger">
+                                                    <span className="font-mono">{r.text}</span>
+                                                    <span className="text-default-500">
+                                                        {" "}
+                                                        · {r.constraint}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                            ))}
+                        </section>
+                    );
+                })}
             </Card.Content>
         </Card>
     );

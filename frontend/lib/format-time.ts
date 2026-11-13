@@ -9,6 +9,7 @@ export function normalizeTimestamp(rawTimestamp: number): number {
     if (rawTimestamp > 1e13) {
         return Math.floor(rawTimestamp / 1_000_000);
     }
+
     return rawTimestamp;
 }
 

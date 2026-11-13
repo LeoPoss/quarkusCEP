@@ -1,28 +1,22 @@
 "use client";
 
-import {
-    toast,
-    Button,
-    Modal,
-    useOverlayState,
-    Spinner,
-} from "@heroui/react";
-import {
-    ArrowCounterClockwise,
-} from "@phosphor-icons/react";
+import { toast, AlertDialog, Button, useOverlayState, Sheet, Spinner } from "@heroui/react";
+import { ArrowCounterClockwise, Plus } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 
-import ArchitectureFlow from "@/components/architecture-flow";
-import TaskList from "@/components/task-list";
-import SignalInjection from "@/components/signal-injection";
+import ConstraintsList from "@/components/constraints-list";
 import ConstraintQuickCreate from "@/components/constraint-quick-create";
-import ExecutionLogs from "@/components/execution-logs";
+import ProcessStatusBar from "@/components/process-status-bar";
+import ScenarioMenu from "@/components/scenario-menu";
+import SignalInjection from "@/components/signal-injection";
+import TaskList from "@/components/task-list";
+import Timeline from "@/components/timeline";
 
 export default function TasksPage() {
     const queryClient = useQueryClient();
-    const modalState = useOverlayState();
+    const createModal = useOverlayState();
 
     const resetMutation = useMutation({
         mutationFn: async () => {
@@ -33,7 +27,6 @@ export default function TasksPage() {
                 description: "Process instance reset",
             });
             queryClient.invalidateQueries();
-            modalState.close();
         },
         onError: (error: any) => {
             toast.danger("Reset Failed", {
@@ -43,70 +36,102 @@ export default function TasksPage() {
     });
 
     return (
-        <section className="flex flex-col gap-4">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-                <h1 className="text-xl font-bold text-foreground">Tasklist</h1>
-                <Button
-                    variant="danger-soft"
-                    size="sm"
-                    onPress={modalState.open}
-                >
-                    <ArrowCounterClockwise size={16} />
-                    Reset
-                </Button>
-            </div>
-
-            {/* Three-tier architecture overview */}
-            <ArchitectureFlow />
-
-            {/* Task List */}
-            <TaskList />
-
-            {/* Creation, Injection and Log Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <ConstraintQuickCreate />
-                <div className="flex flex-col gap-4">
-                    <SignalInjection />
-                    <ExecutionLogs />
+        <section className="flex flex-col gap-4 lg:h-[calc(100dvh-8rem)]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-4">
+                    <h1 className="text-xl font-bold text-foreground">Tasklist</h1>
+                    <ProcessStatusBar />
+                </div>
+                <div className="flex items-center gap-2">
+                    <Button variant="secondary" size="sm" onPress={createModal.open}>
+                        <Plus size={16} />
+                        New Constraint
+                    </Button>
+                    <ScenarioMenu />
+                    <AlertDialog>
+                        <Button variant="danger-soft" size="sm">
+                            <ArrowCounterClockwise size={16} />
+                            Reset
+                        </Button>
+                        <AlertDialog.Backdrop>
+                            <AlertDialog.Container size="sm">
+                                <AlertDialog.Dialog>
+                                    {({ close }) => (
+                                        <>
+                                            <AlertDialog.Header>
+                                                <AlertDialog.Icon status="danger" />
+                                                <AlertDialog.Heading>
+                                                    Reset Esper Engine?
+                                                </AlertDialog.Heading>
+                                            </AlertDialog.Header>
+                                            <AlertDialog.Body>
+                                                Clears trace, constraints and signals, and resets
+                                                Esper.
+                                            </AlertDialog.Body>
+                                            <AlertDialog.Footer>
+                                                <Button variant="tertiary" onPress={close}>
+                                                    Cancel
+                                                </Button>
+                                                <Button
+                                                    variant="danger"
+                                                    isPending={resetMutation.isPending}
+                                                    onPress={() =>
+                                                        resetMutation.mutate(undefined, {
+                                                            onSuccess: close,
+                                                        })
+                                                    }
+                                                >
+                                                    {({ isPending }) => (
+                                                        <>
+                                                            {isPending && (
+                                                                <Spinner
+                                                                    color="current"
+                                                                    size="sm"
+                                                                />
+                                                            )}
+                                                            Reset
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            </AlertDialog.Footer>
+                                        </>
+                                    )}
+                                </AlertDialog.Dialog>
+                            </AlertDialog.Container>
+                        </AlertDialog.Backdrop>
+                    </AlertDialog>
                 </div>
             </div>
 
-            {/* Reset Modal */}
-            <Modal state={modalState}>
-                <Modal.Backdrop variant="blur">
-                    <Modal.Container size="sm">
-                        <Modal.Dialog>
-                            {({close}) => (
-                                <>
-                                    <Modal.Header>
-                                        <Modal.Heading>Reset Esper Engine?</Modal.Heading>
-                                    </Modal.Header>
-                                    <Modal.Body className="text-sm">
-                                        <p className="text-default-600">This will clear trace, constraints, and reset Esper.</p>
-                                    </Modal.Body>
-                                    <Modal.Footer>
-                                        <Button variant="ghost" size="sm" onPress={close}>Cancel</Button>
-                                        <Button
-                                            variant="danger"
-                                            size="sm"
-                                            isPending={resetMutation.isPending}
-                                            onPress={() => resetMutation.mutate()}
-                                        >
-                                            {({isPending}) => (
-                                                <>
-                                                    {isPending && <Spinner color="current" size="sm" />}
-                                                    Reset
-                                                </>
-                                            )}
-                                        </Button>
-                                    </Modal.Footer>
-                                </>
-                            )}
-                        </Modal.Dialog>
-                    </Modal.Container>
-                </Modal.Backdrop>
-            </Modal>
+            {/* Process model | worklist | context; fits the viewport on desktop, each column scrolls */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:flex-1 lg:min-h-0">
+                <div className="lg:col-span-3 lg:min-h-0">
+                    <ConstraintsList />
+                </div>
+                <div className="lg:col-span-6 lg:min-h-0">
+                    <TaskList />
+                </div>
+                <div className="lg:col-span-3 flex flex-col gap-4 lg:min-h-0">
+                    <SignalInjection />
+                    <Timeline />
+                </div>
+            </div>
+
+            <Sheet isOpen={createModal.isOpen} onOpenChange={createModal.setOpen} placement="right">
+                <Sheet.Backdrop>
+                    <Sheet.Content className="w-[min(36rem,96vw)]">
+                        <Sheet.Dialog>
+                            <Sheet.CloseTrigger />
+                            <Sheet.Header>
+                                <Sheet.Heading>Create Constraint</Sheet.Heading>
+                            </Sheet.Header>
+                            <Sheet.Body className="flex flex-col overflow-y-auto">
+                                <ConstraintQuickCreate onCreated={createModal.close} />
+                            </Sheet.Body>
+                        </Sheet.Dialog>
+                    </Sheet.Content>
+                </Sheet.Backdrop>
+            </Sheet>
         </section>
     );
 }

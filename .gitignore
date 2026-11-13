@@ -1,3 +1,5 @@
+frontend/tools
+
 # Gradle
 .gradle/
 build/

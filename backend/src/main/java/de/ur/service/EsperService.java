@@ -13,7 +13,6 @@ import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
-import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Queue;
@@ -23,7 +22,6 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 @ApplicationScoped
 @Slf4j
 public class EsperService {
-    @Getter
     private EPRuntime runtime;
     private final EPCompiler compiler = EPCompilerProvider.getCompiler();
     private final Queue<String> retired = new ConcurrentLinkedQueue<>();
@@ -67,6 +65,10 @@ public class EsperService {
             // Statements are generated from request data, so this is a bad request
             throw new IllegalArgumentException("Invalid EPL: " + ex.getMessage(), ex);
         }
+    }
+
+    public String[] getDeploymentIds() {
+        return runtime.getDeploymentService().getDeployments();
     }
 
     public void sendEvent(Object event) {

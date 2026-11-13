@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: "standalone",
-    turbopack: {
-    },
+    output: "standalone",
+    turbopack: {},
 };
 
 export default nextConfig;

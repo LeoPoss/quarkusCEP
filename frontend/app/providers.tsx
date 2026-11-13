@@ -10,19 +10,19 @@ import { Toast } from "@heroui/react";
 import { MPDeclareProvider } from "../contexts/mpDeclareContext";
 
 export interface ProvidersProps {
-  children: React.ReactNode;
-  themeProps?: ThemeProviderProps;
+    children: React.ReactNode;
+    themeProps?: ThemeProviderProps;
 }
 
 const queryClient = new QueryClient();
 
 export function Providers({ children, themeProps }: ProvidersProps) {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <Toast.Provider />
-      <MPDeclareProvider>
-        <NextThemesProvider {...themeProps}>{children}</NextThemesProvider>
-      </MPDeclareProvider>
-    </QueryClientProvider>
-  );
+    return (
+        <QueryClientProvider client={queryClient}>
+            <Toast.Provider />
+            <MPDeclareProvider>
+                <NextThemesProvider {...themeProps}>{children}</NextThemesProvider>
+            </MPDeclareProvider>
+        </QueryClientProvider>
+    );
 }

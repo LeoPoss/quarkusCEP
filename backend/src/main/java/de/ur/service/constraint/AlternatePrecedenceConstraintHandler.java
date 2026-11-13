@@ -5,12 +5,17 @@ import de.ur.model.ConstraintType;
 import de.ur.model.CorrelationCondition;
 import de.ur.model.StatementType;
 import de.ur.service.EplQueryHelper;
-import jakarta.enterprise.context.ApplicationScoped;
+import de.ur.service.EsperService;
+import jakarta.inject.Singleton;
 
 import java.util.Set;
 
-@ApplicationScoped
+@Singleton
 public class AlternatePrecedenceConstraintHandler extends BaseConstraintHandler {
+    AlternatePrecedenceConstraintHandler(EsperService esperService) {
+        super(esperService);
+    }
+
     @Override
     public ConstraintType getType() {
         return ConstraintType.ALTERNATE_PRECEDENCE;

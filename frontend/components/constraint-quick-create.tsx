@@ -3,37 +3,173 @@
 import {
     toast,
     Button,
-    Card,
-    Checkbox,
-    Input,
-    Select,
-    ListBox,
-    Label,
+    Description,
+    Disclosure,
+    FieldError,
+    Fieldset,
     Header,
+    Input,
+    Label,
+    ListBox,
+    NumberField,
+    Select,
     Separator,
     Spinner,
+    Switch,
+    TextField,
     ToggleButton,
     ToggleButtonGroup,
-    Tooltip,
 } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
+import type { ConstraintRequest, EventKind } from "@/lib/types";
 
 const singleEventConstraints = ["existence", "notexistence"];
 
-export default function ConstraintQuickCreate() {
+function EventTypeToggle({
+    value,
+    onChange,
+    disabled = false,
+}: {
+    value: EventKind;
+    onChange: (v: EventKind) => void;
+    disabled?: boolean;
+}) {
+    return (
+        <ToggleButtonGroup
+            isDisabled={disabled}
+            selectedKeys={[value]}
+            onSelectionChange={(keys) => {
+                const v = Array.from(keys)[0];
+
+                if (v === "signal" || v === "task") onChange(v);
+            }}
+            className="mt-6 shrink-0"
+        >
+            <ToggleButton id="signal" className="text-xs h-8">
+                Signal
+            </ToggleButton>
+            <ToggleButton id="task" className="text-xs h-8">
+                Task
+            </ToggleButton>
+        </ToggleButtonGroup>
+    );
+}
+
+const operators = ["=", "!=", ">", "<", ">=", "<="];
+
+function OperatorSelect({
+    value,
+    onChange,
+}: {
+    value: string | null;
+    onChange: (op: string) => void;
+}) {
+    return (
+        <Select
+            variant="secondary"
+            placeholder="op"
+            selectedKey={value}
+            onSelectionChange={(k) => onChange(k as string)}
+        >
+            <Label>Operator</Label>
+            <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+                <ListBox>
+                    {operators.map((op) => (
+                        <ListBox.Item key={op} id={op}>
+                            {op}
+                        </ListBox.Item>
+                    ))}
+                </ListBox>
+            </Select.Popover>
+        </Select>
+    );
+}
+
+function SecondsField({
+    label,
+    description,
+    value,
+    onChange,
+}: {
+    label: string;
+    description?: string;
+    value: string;
+    onChange: (seconds: string) => void;
+}) {
+    return (
+        <NumberField
+            variant="secondary"
+            minValue={1}
+            value={value ? Number(value) : NaN}
+            onChange={(v) => onChange(Number.isNaN(v) ? "" : String(v))}
+        >
+            <Label>{label}</Label>
+            <NumberField.Group>
+                <NumberField.Input />
+            </NumberField.Group>
+            {description && <Description>{description}</Description>}
+        </NumberField>
+    );
+}
+
+function ConditionRow({
+    legend,
+    param,
+    onParam,
+    operator,
+    onOperator,
+    value,
+    onValue,
+    seconds,
+    onSeconds,
+}: {
+    legend: string;
+    param: string;
+    onParam: (v: string) => void;
+    operator: string | null;
+    onOperator: (v: string) => void;
+    value: string;
+    onValue: (v: string) => void;
+    seconds: string;
+    onSeconds: (v: string) => void;
+}) {
+    return (
+        <Fieldset className="grow-0 basis-auto gap-3">
+            <Fieldset.Legend className="text-xs font-semibold uppercase tracking-wide text-default-500">
+                {legend}
+            </Fieldset.Legend>
+            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)_6.5rem] gap-2 items-start">
+                <TextField value={param} onChange={onParam}>
+                    <Label>Param</Label>
+                    <Input variant="secondary" placeholder="temp" />
+                </TextField>
+                <OperatorSelect value={operator} onChange={onOperator} />
+                <TextField value={value} onChange={onValue}>
+                    <Label>Value</Label>
+                    <Input variant="secondary" placeholder="80" />
+                </TextField>
+                <SecondsField label="Holds for (s)" value={seconds} onChange={onSeconds} />
+            </div>
+        </Fieldset>
+    );
+}
+
+export default function ConstraintQuickCreate({ onCreated }: { onCreated?: () => void }) {
     const queryClient = useQueryClient();
     const [constraintType, setConstraintType] = useState<string | null>(null);
     const [name, setName] = useState("");
     const [activationEvent, setActivationEvent] = useState("");
-    const [activationEventType, setActivationEventType] = useState<"task" | "signal">("task");
+    const [activationEventType, setActivationEventType] = useState<EventKind>("task");
     const [targetEvent, setTargetEvent] = useState("");
-    const [targetEventType, setTargetEventType] = useState<"task" | "signal">("task");
+    const [targetEventType, setTargetEventType] = useState<EventKind>("task");
     const [timer, setTimer] = useState("");
 
-    // Conditions
-    const [showConditions, setShowConditions] = useState(false);
     const [actParam, setActParam] = useState("");
     const [actOperator, setActOperator] = useState<string | null>(null);
     const [actValue, setActValue] = useState("");
@@ -47,13 +183,13 @@ export default function ConstraintQuickCreate() {
     const [corrTgtParam, setCorrTgtParam] = useState("");
     const [autoExecute, setAutoExecute] = useState(false);
     const [autoExecutePayload, setAutoExecutePayload] = useState("");
+    const [showErrors, setShowErrors] = useState(false);
 
     const createConstraintMutation = useMutation({
-        mutationFn: async (payload: Record<string, unknown>) => {
-            return await api.post(
-                `constraints/${(constraintType as string).toLowerCase()}`,
-                { json: payload }
-            );
+        mutationFn: async (payload: ConstraintRequest) => {
+            return await api.post(`constraints/${(constraintType as string).toLowerCase()}`, {
+                json: payload,
+            });
         },
         onSuccess: () => {
             toast.success("Constraint Created", {
@@ -61,6 +197,7 @@ export default function ConstraintQuickCreate() {
             });
             queryClient.invalidateQueries({ queryKey: ["constraints"] });
             queryClient.invalidateQueries({ queryKey: ["analysis"] });
+            onCreated?.();
         },
         onError: (error: any) => {
             toast.danger("Creation Failed", {
@@ -70,23 +207,15 @@ export default function ConstraintQuickCreate() {
     });
 
     const handleCreate = () => {
-        if (!constraintType || !name.trim() || !activationEvent.trim()) {
-            toast.warning("Validation Error", {
-                description: "All fields required",
-            });
+        if (!constraintType || Object.values(missing).some(Boolean)) {
+            setShowErrors(true);
+
             return;
         }
 
-        const needsTarget = !singleEventConstraints.includes(constraintType);
-        if (needsTarget && !targetEvent.trim()) {
-            toast.warning("Validation Error", {
-                description: "Target event required",
-            });
-            return;
-        }
         const isSingleEvent = singleEventConstraints.includes(constraintType);
 
-        const payload: Record<string, unknown> = {
+        const payload: ConstraintRequest = {
             name: name.trim(),
             activationEvent: isSingleEvent ? null : activationEvent.trim(),
             activationEventType: isSingleEvent ? null : activationEventType,
@@ -94,7 +223,9 @@ export default function ConstraintQuickCreate() {
             targetEventType: isSingleEvent ? activationEventType : targetEventType,
             timer: timer ? parseInt(timer, 10) : null,
             autoExecute: isSingleEvent ? false : autoExecute,
-            autoExecutePayload: (isSingleEvent ? false : autoExecute) ? autoExecutePayload.trim() : null,
+            autoExecutePayload: (isSingleEvent ? false : autoExecute)
+                ? autoExecutePayload.trim()
+                : null,
         };
 
         if (actParam.trim() && actOperator && actValue.trim()) {
@@ -104,12 +235,14 @@ export default function ConstraintQuickCreate() {
                 value: actValue.trim(),
                 timer: actTimer ? parseInt(actTimer, 10) : undefined,
             };
+
             if (isSingleEvent) {
                 payload.targetCondition = cond;
             } else {
                 payload.activationCondition = cond;
             }
         }
+
         if (!isSingleEvent && tgtParam.trim() && tgtOperator && tgtValue.trim()) {
             payload.targetCondition = {
                 param: tgtParam.trim(),
@@ -118,6 +251,7 @@ export default function ConstraintQuickCreate() {
                 timer: tgtTimer ? parseInt(tgtTimer, 10) : undefined,
             };
         }
+
         if (!isSingleEvent && corrActParam.trim() && corrOperator && corrTgtParam.trim()) {
             payload.correlationCondition = {
                 activationParam: corrActParam.trim(),
@@ -129,313 +263,273 @@ export default function ConstraintQuickCreate() {
         createConstraintMutation.mutate(payload);
     };
 
-    const handleDebugSeed = async () => {
-        const debugConstraints = [
-            {
-                type: "notexistence",
-                payload: {
-                    name: "PreventOverheating",
-                    targetEvent: "Temp",
-                    targetEventType: "signal",
-                    timer: null,
-                    targetCondition: { param: "temp", operator: ">", value: "90", timer: 10 }
-                }
-            },
-            {
-                type: "response",
-                payload: {
-                    name: "StartCoolingManual",
-                    activationEvent: "Temp",
-                    activationEventType: "signal",
-                    targetEvent: "StartCooling",
-                    targetEventType: "task",
-                    timer: 15,
-                    activationCondition: { param: "temp", operator: ">", value: "80", timer: 10 },
-                    targetCondition: { param: "user", operator: "==", value: "3" },
-                    autoExecute: false,
-                }
-            },
-            {
-                type: "response",
-                payload: {
-                    name: "StartCoolingAuto",
-                    activationEvent: "Temp",
-                    activationEventType: "signal",
-                    targetEvent: "StartCooling",
-                    targetEventType: "task",
-                    timer: 20,
-                    activationCondition: { param: "temp", operator: ">", value: "80", timer: 10 },
-                    targetCondition: { param: "user", operator: "==", value: "3" },
-                    autoExecute: true,
-                    autoExecutePayload: "temp=${temp}, user=3",
-                }
-            },
-            {
-                type: "precedence",
-                payload: {
-                    name: "BlockRestart",
-                    activationEvent: "Temp",
-                    activationEventType: "signal",
-                    targetEvent: "Restart",
-                    targetEventType: "task",
-                    timer: null,
-                    activationCondition: { param: "temp", operator: "<", value: "50", timer: 20 }
-                }
-            }
-        ];
-
-        for (const constraint of debugConstraints) {
-            try {
-                await api.post(
-                    `constraints/${constraint.type}`,
-                    { json: constraint.payload }
-                );
-                toast.success("Debug Seed Created", {
-                    description: `Constraint "${constraint.payload.name}" created`,
-                });
-            } catch (error: any) {
-                // Already seeded by an earlier click
-                if (error?.response?.status === 409) {
-                    continue;
-                }
-                toast.danger("Debug Seed Failed", {
-                    description: `Failed to create "${constraint.payload.name}": ${error.message}`,
-                });
-            }
-        }
-        queryClient.invalidateQueries({ queryKey: ["constraints"] });
-        queryClient.invalidateQueries({ queryKey: ["analysis"] });
-    };
-
     const needsTarget = constraintType && !singleEventConstraints.includes(constraintType);
 
-    const EventTypeToggle = ({
-        value,
-        onChange,
-        disabled = false,
-    }: {
-        value: "task" | "signal";
-        onChange: (v: "task" | "signal") => void;
-        disabled?: boolean;
-    }) => (
-        <ToggleButtonGroup
-            isDisabled={disabled}
-            selectedKeys={[value]}
-            onSelectionChange={(keys) => {
-                const v = Array.from(keys)[0];
-                if (v === "signal" || v === "task") onChange(v);
-            }}
-            className="shrink-0"
-        >
-            <ToggleButton id="signal" className="text-xs h-8">Sig</ToggleButton>
-            <ToggleButton id="task" className="text-xs h-8">Tsk</ToggleButton>
-        </ToggleButtonGroup>
-    );
+    // Shown only after the first create attempt, so an empty form does not start out red
+    const missing = {
+        type: !constraintType,
+        name: !name.trim(),
+        activation: !activationEvent.trim(),
+        target: Boolean(needsTarget) && !targetEvent.trim(),
+    };
+
+    const invalid = (field: keyof typeof missing) => showErrors && missing[field];
+
+    const preview = (() => {
+        if (!constraintType || !name || !activationEvent) return null;
+
+        const type = constraintType.toUpperCase();
+        const ct = timer ? `[0,${timer}]` : "";
+
+        const fmtCond = (p: string, op: string | null, v: string) =>
+            p && op && v ? `[${p} ${op} ${v}]` : "";
+
+        const fmtETimer = (t: string) => (t ? `[0,${t}]` : "");
+        const actInner = `${activationEvent}${fmtCond(actParam, actOperator, actValue)}${fmtETimer(actTimer)}`;
+        const act = activationEventType === "task" ? `dis(${actInner})` : actInner;
+
+        if (singleEventConstraints.includes(constraintType)) return `${type}${ct}(${act})`;
+
+        const tgtInner = `${targetEvent || "?"}${fmtCond(tgtParam, tgtOperator, tgtValue)}${fmtETimer(tgtTimer)}`;
+
+        const tgt =
+            targetEventType === "task" ? `${autoExecute ? "auto" : "dis"}(${tgtInner})` : tgtInner;
+
+        const corr =
+            corrActParam && corrOperator && corrTgtParam
+                ? ` [a.${corrActParam} ${corrOperator} b.${corrTgtParam}]`
+                : "";
+
+        return `${type}${ct}(${act}, ${tgt})${corr}`;
+    })();
 
     return (
-        <Card>
-            <Card.Header>
-                <Card.Title>Create Constraint</Card.Title>
-            </Card.Header>
-            <Card.Content>
-                <div className="space-y-3">
-                    <div className="flex gap-2">
-                        <Select
-                            variant="secondary" placeholder="Type"
-                            className="w-1/2"
-                            selectedKey={constraintType}
-                            onSelectionChange={(k) => setConstraintType(k as string)}
-                        >
-                            <Select.Trigger>
-                                <Select.Value className="text-xs font-mono" />
-                                <Select.Indicator />
-                            </Select.Trigger>
-                            <Select.Popover>
-                                <ListBox>
-                                    <ListBox.Section>
-                                        <Header>Existence</Header>
-                                        <ListBox.Item id="existence">Existence</ListBox.Item>
-                                        <ListBox.Item id="notexistence">NotExistence</ListBox.Item>
-                                    </ListBox.Section>
-                                    <Separator />
-                                    <ListBox.Section>
-                                        <Header>Relation</Header>
-                                        <ListBox.Item id="response">Response</ListBox.Item>
-                                        <ListBox.Item id="alternateresponse">AlternateResponse</ListBox.Item>
-                                        <ListBox.Item id="chainresponse">ChainResponse</ListBox.Item>
-                                        <ListBox.Item id="precedence">Precedence</ListBox.Item>
-                                        <ListBox.Item id="alternateprecedence">AlternatePrecedence</ListBox.Item>
-                                        <ListBox.Item id="chainprecedence">ChainPrecedence</ListBox.Item>
-                                        <ListBox.Item id="respondedexistence">RespondedExist</ListBox.Item>
-                                    </ListBox.Section>
-                                    <Separator />
-                                    <ListBox.Section>
-                                        <Header>Negative</Header>
-                                        <ListBox.Item id="notresponse">NotResponse</ListBox.Item>
-                                        <ListBox.Item id="notprecedence">NotPrecedence</ListBox.Item>
-                                    </ListBox.Section>
-                                </ListBox>
-                            </Select.Popover>
-                        </Select>
-                        <Input variant="secondary"
-                            placeholder="Name"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            className="w-1/2"
-                        />
-                    </div>
-
-                    <div className={`${needsTarget ? "grid grid-cols-[1fr_auto_1fr] gap-1 items-center" : "flex gap-2 items-center"}`}>
-                        <div className="flex gap-1 items-center min-w-0">
-                            <Input variant="secondary"
-                                placeholder={needsTarget ? "Activation" : "Event"}
-                                value={activationEvent}
-                                onChange={(e) => setActivationEvent(e.target.value)}
-                                className="flex-1 min-w-0"
-                            />
-                            <EventTypeToggle value={activationEventType} onChange={setActivationEventType} />
-                        </div>
-
-                        {needsTarget && (
-                            <>
-                                <span className="text-default-300">→</span>
-                                <div className="flex gap-1 items-center min-w-0">
-                                    <Input variant="secondary"
-                                        placeholder="Target"
-                                        value={targetEvent}
-                                        onChange={(e) => setTargetEvent(e.target.value)}
-                                        className="flex-1 min-w-0"
-                                    />
-                                    <EventTypeToggle value={targetEventType} onChange={setTargetEventType} />
-                                </div>
-                            </>
-                        )}
-                    </div>
-
-                    <div className="flex items-center gap-4">
-                        <Input variant="secondary"
-                            placeholder="Timer (s)"
-                            value={timer}
-                            onChange={(e) => setTimer(e.target.value)}
-                            type="number"
-                            min={1}
-                            className="w-32"
-                        />
-                        <Checkbox id="show-conditions" variant={"secondary"} isSelected={showConditions} onChange={setShowConditions}>
-                            <Checkbox.Content>
-                                <Checkbox.Control>
-                                    <Checkbox.Indicator />
-                                </Checkbox.Control>
-                                <Label htmlFor="show-conditions" className="text-xs text-default-500">Conditions</Label>
-                            </Checkbox.Content>
-                        </Checkbox>
-                        {needsTarget && (
-                            <Tooltip>
-                                <Tooltip.Trigger>
-                                    <Checkbox id="auto-execute" variant={"secondary"} isSelected={autoExecute} onChange={setAutoExecute}>
-                                        <Checkbox.Content>
-                                            <Checkbox.Control>
-                                                <Checkbox.Indicator />
-                                            </Checkbox.Control>
-                                            <Label htmlFor="auto-execute" className="text-xs text-warning">Auto</Label>
-                                        </Checkbox.Content>
-                                    </Checkbox>
-                                </Tooltip.Trigger>
-                                <Tooltip.Content placement="top">
-                                    Use this for the system to execute the task. After finishing, the target event is injected.
-                                </Tooltip.Content>
-                            </Tooltip>
-                        )}
-                    </div>
-
-                    {needsTarget && autoExecute && (
-                        <Input
-                            variant="secondary"
-                            placeholder="Auto Payload (e.g. temp=${temp}, user=3)"
-                            value={autoExecutePayload}
-                            onChange={(e) => setAutoExecutePayload(e.target.value)}
-                            className="font-mono text-xs w-full"
-                        />
-                    )}
-
-                    {constraintType && name && activationEvent && (
-                        <div className="text-xs font-mono text-default-500 dark:text-default-400 bg-default-50 rounded px-2.5 py-1.5 border border-divider leading-relaxed overflow-x-auto">
-                            {(() => {
-                                const type = constraintType.toUpperCase();
-                                const ct = timer ? `[0,${timer}]` : "";
-                                const fmtCond = (p: string, op: string | null, v: string) =>
-                                    p && op && v ? `[${p} ${op} ${v}]` : "";
-                                const fmtETimer = (t: string) => t ? `[0,${t}]` : "";
-                                const actInner = `${activationEvent}${fmtCond(actParam, actOperator, actValue)}${fmtETimer(actTimer)}`;
-                                const act = activationEventType === "task" ? `dis(${actInner})` : actInner;
-
-                                if (singleEventConstraints.includes(constraintType)) {
-                                    return `${type}${ct}(${act})`;
-                                }
-                                const tgtName = targetEvent || "?";
-                                const tgtInner = `${tgtName}${fmtCond(tgtParam, tgtOperator, tgtValue)}${fmtETimer(tgtTimer)}`;
-                                const tgt = targetEventType === "task"
-                                    ? `${autoExecute ? "auto" : "dis"}(${tgtInner})`
-                                    : tgtInner;
-                                const corr = corrActParam && corrOperator && corrTgtParam
-                                    ? ` [a.${corrActParam} ${corrOperator} b.${corrTgtParam}]`
-                                    : "";
-                                return `${type}${ct}(${act}, ${tgt})${corr}`;
-                            })()}
-                        </div>
-                    )}
-
-                    {showConditions && (
-                        <div className="space-y-2 p-3 bg-default-50 rounded-lg">
-                            <div className="flex gap-1 items-center">
-                                <span className="text-default-400 font-mono text-xs w-24 shrink-0">{needsTarget ? "Activation" : "Event"}</span>
-                                <Input variant="secondary" placeholder="param" value={actParam} onChange={(e) => setActParam(e.target.value)} className="flex-1 min-w-0" />
-                                <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={actOperator} onSelectionChange={(k) => setActOperator(k as string)}>
-                                    <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-                                    <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
-                                </Select>
-                                <Input variant="secondary" placeholder="val" value={actValue} onChange={(e) => setActValue(e.target.value)} className="w-16 shrink-0" />
-                                <Input variant="secondary" placeholder="time (s)" value={actTimer} onChange={(e) => setActTimer(e.target.value)} type="number" className="w-24 shrink-0" />
-                            </div>
-                            {needsTarget && (
-                                <>
-                                    <div className="flex gap-1 items-center">
-                                        <span className="text-default-400 font-mono text-xs w-24 shrink-0">Target</span>
-                                        <Input variant="secondary" placeholder="param" value={tgtParam} onChange={(e) => setTgtParam(e.target.value)} className="flex-1 min-w-0" />
-                                        <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={tgtOperator} onSelectionChange={(k) => setTgtOperator(k as string)}>
-                                            <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-                                            <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
-                                        </Select>
-                                        <Input variant="secondary" placeholder="val" value={tgtValue} onChange={(e) => setTgtValue(e.target.value)} className="w-16 shrink-0" />
-                                        <Input variant="secondary" placeholder="time (s)" value={tgtTimer} onChange={(e) => setTgtTimer(e.target.value)} type="number" className="w-24 shrink-0" />
-                                    </div>
-                                    <div className="flex gap-1 items-center">
-                                        <span className="text-default-400 font-mono text-xs w-24 shrink-0">Correlation</span>
-                                        <Input variant="secondary" placeholder="act param" value={corrActParam} onChange={(e) => setCorrActParam(e.target.value)} className="flex-1 min-w-0" />
-                                        <Select variant="secondary" placeholder="op" className="w-20 shrink-0" selectedKey={corrOperator} onSelectionChange={(k) => setCorrOperator(k as string)}>
-                                            <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-                                            <Select.Popover><ListBox><ListBox.Item id="=">=</ListBox.Item><ListBox.Item id="!=">!=</ListBox.Item><ListBox.Item id=">">{">"}</ListBox.Item><ListBox.Item id="<">{"<"}</ListBox.Item></ListBox></Select.Popover>
-                                        </Select>
-                                        <Input variant="secondary" placeholder="tgt param" value={corrTgtParam} onChange={(e) => setCorrTgtParam(e.target.value)} className="flex-1 min-w-0" />
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                    )}
-
-                    <Button variant="primary" isPending={createConstraintMutation.isPending} onPress={handleCreate} className="w-full font-medium">
-                        {({isPending}) => (
-                            <>
-                                {isPending && <Spinner color="current" size="sm" />}
-                                Create Constraint
-                            </>
-                        )}
-                    </Button>
-                    <Button variant="secondary" onPress={handleDebugSeed} className="w-full font-medium">
-                        Seed Debug Data
-                    </Button>
+        <div className="flex-1 flex flex-col gap-5">
+            <Fieldset className="grow-0 basis-auto gap-3">
+                <Fieldset.Legend className="text-xs font-semibold uppercase tracking-wide text-default-500">
+                    Constraint
+                </Fieldset.Legend>
+                <div className="grid grid-cols-2 gap-3">
+                    <Select
+                        variant="secondary"
+                        placeholder="Choose a template"
+                        selectedKey={constraintType}
+                        onSelectionChange={(k) => setConstraintType(k as string)}
+                        isRequired
+                        isInvalid={invalid("type")}
+                    >
+                        <Label>Type</Label>
+                        <Select.Trigger>
+                            <Select.Value className="text-xs font-mono" />
+                            <Select.Indicator />
+                        </Select.Trigger>
+                        <Select.Popover>
+                            <ListBox>
+                                <ListBox.Section>
+                                    <Header>Existence</Header>
+                                    <ListBox.Item id="existence">Existence</ListBox.Item>
+                                    <ListBox.Item id="notexistence">NotExistence</ListBox.Item>
+                                </ListBox.Section>
+                                <Separator />
+                                <ListBox.Section>
+                                    <Header>Relation</Header>
+                                    <ListBox.Item id="response">Response</ListBox.Item>
+                                    <ListBox.Item id="alternateresponse">
+                                        AlternateResponse
+                                    </ListBox.Item>
+                                    <ListBox.Item id="chainresponse">ChainResponse</ListBox.Item>
+                                    <ListBox.Item id="precedence">Precedence</ListBox.Item>
+                                    <ListBox.Item id="alternateprecedence">
+                                        AlternatePrecedence
+                                    </ListBox.Item>
+                                    <ListBox.Item id="chainprecedence">
+                                        ChainPrecedence
+                                    </ListBox.Item>
+                                    <ListBox.Item id="respondedexistence">
+                                        RespondedExist
+                                    </ListBox.Item>
+                                </ListBox.Section>
+                                <Separator />
+                                <ListBox.Section>
+                                    <Header>Negative</Header>
+                                    <ListBox.Item id="notresponse">NotResponse</ListBox.Item>
+                                    <ListBox.Item id="notprecedence">NotPrecedence</ListBox.Item>
+                                </ListBox.Section>
+                            </ListBox>
+                        </Select.Popover>
+                        <FieldError>Choose a constraint template</FieldError>
+                    </Select>
+                    <TextField
+                        value={name}
+                        onChange={setName}
+                        isRequired
+                        isInvalid={invalid("name")}
+                    >
+                        <Label>Name</Label>
+                        <Input variant="secondary" placeholder="e.g. InspectBeforeShip" />
+                        <FieldError>Give the constraint a name</FieldError>
+                    </TextField>
                 </div>
-            </Card.Content>
-        </Card>
+            </Fieldset>
+
+            <Fieldset className="grow-0 basis-auto gap-3">
+                <Fieldset.Legend className="text-xs font-semibold uppercase tracking-wide text-default-500">
+                    Events
+                </Fieldset.Legend>
+                <div className="space-y-3">
+                    <div className="flex gap-2 items-start">
+                        <TextField
+                            value={activationEvent}
+                            onChange={setActivationEvent}
+                            isRequired
+                            isInvalid={invalid("activation")}
+                            className="flex-1"
+                        >
+                            <Label>{needsTarget ? "Activation" : "Event"}</Label>
+                            <Input variant="secondary" placeholder="e.g. Order" />
+                            <FieldError>Name the event that activates the constraint</FieldError>
+                        </TextField>
+                        <EventTypeToggle
+                            value={activationEventType}
+                            onChange={setActivationEventType}
+                        />
+                    </div>
+                    {needsTarget && (
+                        <div className="flex gap-2 items-start">
+                            <TextField
+                                value={targetEvent}
+                                onChange={setTargetEvent}
+                                isRequired
+                                isInvalid={invalid("target")}
+                                className="flex-1"
+                            >
+                                <Label>Target</Label>
+                                <Input variant="secondary" placeholder="e.g. Ship" />
+                                <FieldError>Name the event that answers the activation</FieldError>
+                            </TextField>
+                            <EventTypeToggle
+                                value={targetEventType}
+                                onChange={setTargetEventType}
+                            />
+                        </div>
+                    )}
+                    <SecondsField
+                        label="Deadline (s)"
+                        description="Optional. The constraint must be satisfied within this time."
+                        value={timer}
+                        onChange={setTimer}
+                    />
+                </div>
+            </Fieldset>
+
+            {needsTarget && (
+                <div className="space-y-3">
+                    <Switch isSelected={autoExecute} onChange={setAutoExecute}>
+                        <Switch.Content>
+                            <Switch.Control>
+                                <Switch.Thumb />
+                            </Switch.Control>
+                            <Label>Auto-execute</Label>
+                        </Switch.Content>
+                        <Description>
+                            The system runs the target task itself once the activation fires.
+                        </Description>
+                    </Switch>
+                    {autoExecute && (
+                        <TextField value={autoExecutePayload} onChange={setAutoExecutePayload}>
+                            <Label>Auto payload</Label>
+                            <Input
+                                variant="secondary"
+                                placeholder="temp=${temp}, user=3"
+                                className="font-mono text-xs"
+                            />
+                            <Description>
+                                {"${param} copies a value from the activation event."}
+                            </Description>
+                        </TextField>
+                    )}
+                </div>
+            )}
+
+            <Disclosure>
+                <Disclosure.Heading>
+                    <Disclosure.Trigger className="flex w-full items-center justify-between text-sm font-medium">
+                        Conditions & correlation
+                        <Disclosure.Indicator />
+                    </Disclosure.Trigger>
+                </Disclosure.Heading>
+                <Disclosure.Content className="transition-none">
+                    <Disclosure.Body className="space-y-4 pt-2">
+                        <ConditionRow
+                            legend={needsTarget ? "Activation condition" : "Event condition"}
+                            param={actParam}
+                            onParam={setActParam}
+                            operator={actOperator}
+                            onOperator={setActOperator}
+                            value={actValue}
+                            onValue={setActValue}
+                            seconds={actTimer}
+                            onSeconds={setActTimer}
+                        />
+                        {needsTarget && (
+                            <>
+                                <ConditionRow
+                                    legend="Target condition"
+                                    param={tgtParam}
+                                    onParam={setTgtParam}
+                                    operator={tgtOperator}
+                                    onOperator={setTgtOperator}
+                                    value={tgtValue}
+                                    onValue={setTgtValue}
+                                    seconds={tgtTimer}
+                                    onSeconds={setTgtTimer}
+                                />
+                                <Fieldset className="grow-0 basis-auto gap-3">
+                                    <Fieldset.Legend className="text-xs font-semibold uppercase tracking-wide text-default-500">
+                                        Correlation
+                                    </Fieldset.Legend>
+                                    <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)] gap-2 items-start">
+                                        <TextField value={corrActParam} onChange={setCorrActParam}>
+                                            <Label>Activation param</Label>
+                                            <Input variant="secondary" placeholder="orderId" />
+                                        </TextField>
+                                        <OperatorSelect
+                                            value={corrOperator}
+                                            onChange={setCorrOperator}
+                                        />
+                                        <TextField value={corrTgtParam} onChange={setCorrTgtParam}>
+                                            <Label>Target param</Label>
+                                            <Input variant="secondary" placeholder="orderId" />
+                                        </TextField>
+                                    </div>
+                                </Fieldset>
+                            </>
+                        )}
+                    </Disclosure.Body>
+                </Disclosure.Content>
+            </Disclosure>
+
+            {preview && (
+                <div className="text-xs font-mono text-default-500 dark:text-default-400 bg-default-50 rounded px-2.5 py-1.5 border border-divider leading-relaxed overflow-x-auto">
+                    {preview}
+                </div>
+            )}
+
+            <div className="sticky bottom-0 mt-auto flex gap-2 bg-overlay pt-3 pb-1">
+                <Button
+                    variant="primary"
+                    isPending={createConstraintMutation.isPending}
+                    onPress={handleCreate}
+                    className="flex-1 font-medium"
+                >
+                    {({ isPending }) => (
+                        <>
+                            {isPending && <Spinner color="current" size="sm" />}
+                            Create Constraint
+                        </>
+                    )}
+                </Button>
+            </div>
+        </div>
     );
 }

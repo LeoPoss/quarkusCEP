@@ -10,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static de.ur.model.ConstraintStatus.*;
@@ -25,15 +24,10 @@ public class AnalyzerService {
 
     private final ConstraintHandlerFactory constraintHandlerFactory;
 
-    private final Map<String, Map<String, String>> signalStates = new ConcurrentHashMap<>();
-    private final Map<String, Long> signalUpdatedAt = new ConcurrentHashMap<>();
-    
-    // Tracks when a signal condition was first met for a given constraint
-    // Key: "constraintName:signalName" -> timestamp when condition was first met (null if not met)
-    private final Map<String, Long> signalConditionMetSince = new ConcurrentHashMap<>();
+    private final SignalStateService signalStateService;
 
     public FinishabilityResponse checkFinishability(List<Constraint> constraints) {
-        List<String> reasons = constraints.parallelStream()
+        List<String> reasons = constraints.stream()
                 .filter(constraint -> {
                     if (NOT_EXISTENCE.equals(constraint.getType()) || NOT_RESPONSE.equals(constraint.getType())) {
                         return PERMANENT_VIOLATION.equals(constraint.getStatus());
@@ -60,7 +54,7 @@ public class AnalyzerService {
         }
         Map<String, String> payload = candidatePayload != null && !candidatePayload.isEmpty() ? candidatePayload
                 : trace.isEmpty() ? null : trace.getLast().payload();
-        return possibleEvents.parallelStream().map(event -> {
+        return possibleEvents.stream().map(event -> {
             for (var constraint : constraints) {
                 var handler = constraintHandlerFactory.getHandler(constraint.getType());
                 ConstraintStatus status = getStatusOrInit(constraint);
@@ -117,85 +111,10 @@ public class AnalyzerService {
         if (event == null || event.type() != Event.EventType.SIGNAL) {
             return required;
         }
-        Map<String, String> state = getSignalState(event.name());
+        Map<String, String> state = signalStateService.get(event.name());
         String current = state != null ? state.getOrDefault(cond.param(), "?") : "?";
         String duration = withTimer && cond.timer() != null && cond.timer() > 0 ? " for " + cond.timer() + "s" : "";
         return required + duration + " (current: " + current + ")";
-    }
-
-    public void updateSignalState(String signalName, Map<String, String> payload) {
-        if (signalName != null && payload != null) {
-            signalStates.put(signalName, new HashMap<>(payload));
-            signalUpdatedAt.put(signalName, System.currentTimeMillis());
-            log.debug("Updated signal state for '{}': {}", signalName, payload);
-            updateSignalConditionTracking(signalName, payload);
-        }
-    }
-
-    private void updateSignalConditionTracking(String signalName, Map<String, String> payload) {
-        long now = System.currentTimeMillis();
-
-        for (Constraint constraint : constraintService.getConstraints().values()) {
-            trackSignalCondition(constraint.getName() + ":activation:" + signalName, constraint.getActivationEvent(),
-                    constraint.getActivationCondition(), signalName, payload, now);
-            trackSignalCondition(constraint.getName() + ":target:" + signalName, constraint.getTargetEvent(),
-                    constraint.getTargetCondition(), signalName, payload, now);
-        }
-    }
-
-    private void trackSignalCondition(String trackingKey, Event event, ConstraintCondition condition,
-            String signalName, Map<String, String> payload, long now) {
-        if (event == null || event.type() != Event.EventType.SIGNAL || !signalName.equals(event.name())
-                || condition == null || condition.timer() == null || condition.timer() <= 0) {
-            return;
-        }
-        if (matchesCondition(condition, payload)) {
-            if (signalConditionMetSince.putIfAbsent(trackingKey, now) == null) {
-                log.debug("Signal condition first met for {}: tracking started at {}", trackingKey, now);
-            }
-        } else if (signalConditionMetSince.remove(trackingKey) != null) {
-            log.debug("Signal condition no longer met for {}: tracking reset", trackingKey);
-        }
-    }
-
-    public Map<String, String> getSignalState(String signalName) {
-        return signalStates.get(signalName);
-    }
-
-    public Map<String, Map<String, String>> getAllSignalStates() {
-        return new HashMap<>(signalStates);
-    }
-
-    public boolean isSignalTimerConditionMet(String constraintName, String signalName, 
-            ConstraintCondition condition, boolean isActivation) {
-        if (condition == null || condition.timer() == null || condition.timer() <= 0) {
-            return true;
-        }
-        
-        String trackingKey = constraintName + ":" + (isActivation ? "activation" : "target") + ":" + signalName;
-        Long conditionMetSince = signalConditionMetSince.get(trackingKey);
-        
-        if (conditionMetSince == null) {
-            log.debug("Signal timer condition NOT met for {}: condition not currently satisfied", trackingKey);
-            return false;
-        }
-        
-        long now = System.currentTimeMillis();
-        long requiredDelay = condition.timer() * 1000;
-        long elapsed = now - conditionMetSince;
-        
-        boolean timerMet = elapsed >= requiredDelay;
-        log.debug("Signal timer check for {}: timer={}s, elapsed={}ms, required={}ms, met={}", 
-                trackingKey, condition.timer(), elapsed, requiredDelay, timerMet);
-        
-        return timerMet;
-    }
-
-    public void resetSignalTracking() {
-        signalStates.clear();
-        signalUpdatedAt.clear();
-        signalConditionMetSince.clear();
-        log.debug("Signal tracking state has been reset");
     }
 
     private ConstraintStatus getStatusOrInit(Constraint constraint) {
@@ -221,11 +140,11 @@ public class AnalyzerService {
 
         if (eventInfo != null && eventInfo.type() == Event.EventType.SIGNAL) {
             for (String eventName : eventsToFind) {
-                Map<String, String> signalState = getSignalState(eventName);
+                Map<String, String> signalState = signalStateService.get(eventName);
                 if (signalState != null) {
                     if (condition == null || 
                        (matchesCondition(condition, signalState) && 
-                        isSignalTimerConditionMet(constraintName, eventName, condition, isActivation))) {
+                        signalStateService.isTimerConditionMet(constraintName, eventName, condition, isActivation))) {
                         return true;
                     }
                 }
@@ -251,33 +170,7 @@ public class AnalyzerService {
     }
 
     private boolean matchesCondition(ConstraintCondition condition, Map<String, String> payload) {
-        if (condition == null || payload == null) {
-            return true;
-        }
-        String actualValue = payload.get(condition.param());
-        if (actualValue == null) {
-            return false;
-        }
-
-        return switch (condition.operator()) {
-            case "=", "==" -> actualValue.equals(condition.value());
-            case "!=" -> !actualValue.equals(condition.value());
-            case "<", ">", "<=", ">=" -> {
-                try {
-                    double actual = Double.parseDouble(actualValue);
-                    double expected = Double.parseDouble(condition.value());
-                    yield switch (condition.operator()) {
-                        case "<" -> actual < expected;
-                        case ">" -> actual > expected;
-                        case "<=" -> actual <= expected;
-                        default -> actual >= expected;
-                    };
-                } catch (NumberFormatException e) {
-                    yield false;
-                }
-            }
-            default -> false;
-        };
+        return condition == null || condition.matches(payload);
     }
 
     private boolean isEventValid(TraceEvent event, ConstraintCondition condition) {
@@ -328,14 +221,14 @@ public class AnalyzerService {
 
             if (isAct && constraint.getActivationCondition() != null) {
                 isAct = act.type() == Event.EventType.SIGNAL
-                        ? matchesCondition(constraint.getActivationCondition(), getSignalState(act.name()))
-                                && isSignalTimerConditionMet(constraint.getName(), act.name(), constraint.getActivationCondition(), true)
+                        ? matchesCondition(constraint.getActivationCondition(), signalStateService.get(act.name()))
+                                && signalStateService.isTimerConditionMet(constraint.getName(), act.name(), constraint.getActivationCondition(), true)
                         : matchesCondition(constraint.getActivationCondition(), payload);
             }
             if (isTrg && constraint.getTargetCondition() != null) {
                 isTrg = trg.type() == Event.EventType.SIGNAL
-                        ? matchesCondition(constraint.getTargetCondition(), getSignalState(trg.name()))
-                                && isSignalTimerConditionMet(constraint.getName(), trg.name(), constraint.getTargetCondition(), false)
+                        ? matchesCondition(constraint.getTargetCondition(), signalStateService.get(trg.name()))
+                                && signalStateService.isTimerConditionMet(constraint.getName(), trg.name(), constraint.getTargetCondition(), false)
                         : matchesCondition(constraint.getTargetCondition(), payload);
             }
             this.activation = isAct;
@@ -387,7 +280,7 @@ public class AnalyzerService {
         public boolean activationSeenWithin(long seconds) {
             long since = System.currentTimeMillis() - seconds * 1000;
             Event act = constraint.getActivationEvent();
-            if (isSignal(act) && signalUpdatedAt.getOrDefault(act.name(), 0L) < since) {
+            if (isSignal(act) && signalStateService.updatedAt(act.name()) < since) {
                 return false;
             }
             return activationSeen(trace.stream().filter(event -> event.timestamp() >= since).toList());
@@ -399,7 +292,7 @@ public class AnalyzerService {
 
         private boolean activationSeen(List<TraceEvent> trace) {
             Event act = constraint.getActivationEvent();
-            if (isSignal(act) && !correlatesAsActivation(new TraceEvent(act.name(), getSignalState(act.name()), 0))) {
+            if (isSignal(act) && !correlatesAsActivation(new TraceEvent(act.name(), signalStateService.get(act.name()), 0))) {
                 return false;
             }
             return checkEventsWithConditions(trace.stream().filter(this::correlatesAsActivation).toList(), getEventNames(constraint.getActivationEvent()),
