@@ -32,7 +32,7 @@ public class SignalStateService {
         updatedAt.put(signalName, now);
         log.debug("Updated signal state for '{}': {}", signalName, payload);
 
-        for (Constraint constraint : constraintService.getConstraints().values()) {
+        for (Constraint constraint : constraintService.getSignalConstraints(signalName)) {
             trackCondition(constraint.getName() + ":activation:" + signalName, constraint.getActivationEvent(),
                     constraint.getActivationCondition(), signalName, payload, now);
             trackCondition(constraint.getName() + ":target:" + signalName, constraint.getTargetEvent(),
@@ -42,7 +42,7 @@ public class SignalStateService {
 
     private void trackCondition(String trackingKey, Event event, ConstraintCondition condition,
             String signalName, Map<String, String> payload, long now) {
-        if (event == null || event.type() != Event.EventType.SIGNAL || !signalName.equals(event.name())
+        if (!(event instanceof Event.Signal) || !signalName.equals(event.name())
                 || condition == null || condition.timer() == null || condition.timer() <= 0) {
             return;
         }

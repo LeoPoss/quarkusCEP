@@ -35,6 +35,18 @@ function taskParams(constraints: Constraint[]) {
     return params;
 }
 
+// NOT_* constraints block once their condition held (for good, unless windowed), the others until it holds
+function blockVerb(c?: Constraint) {
+    if (c?.type === "NOT_EXISTENCE") return "blocked when";
+    if (c?.type === "NOT_RESPONSE" || c?.type === "NOT_PRECEDENCE") {
+        return c.withinPeriod
+            ? `can't be executed within ${c.withinPeriod}s after`
+            : "can never be executed after";
+    }
+
+    return "needs";
+}
+
 export default function TaskList() {
     const queryClient = useQueryClient();
     const [taskPayloads, setTaskPayloads] = useState<Record<string, Record<string, string>>>({});
@@ -139,10 +151,11 @@ export default function TaskList() {
             .flatMap((t) => {
                 const constraint = t.violatedBy?.[0] ?? "unknown";
                 const conditions = Object.entries(t.unsafeConditions ?? {});
+                const verb = blockVerb(constraints.find((c) => c.name === constraint));
 
                 return conditions.length > 0
                     ? conditions.map(([param, detail]) => ({
-                          text: `needs ${param} ${detail}`,
+                          text: `${verb} ${param} ${detail}`,
                           constraint,
                       }))
                     : [{ text: "would violate", constraint }];

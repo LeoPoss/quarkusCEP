@@ -1,5 +1,7 @@
 package de.ur.resource;
 
+import de.ur.dto.AllowedTaskResponse;
+import de.ur.dto.FinishabilityResponse;
 import de.ur.service.AnalyzerService;
 import de.ur.service.ConstraintService;
 import de.ur.service.TraceService;
@@ -8,12 +10,12 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Path("/analysis")
@@ -27,24 +29,22 @@ public class AnalysisResource {
 
     @GET
     @Path("/allowed-tasks")
-    public Response getAllowedTasks(@Context UriInfo uriInfo) {
+    public List<AllowedTaskResponse> getAllowedTasks(@Context UriInfo uriInfo) {
         Map<String, String> candidatePayload = new HashMap<>();
         uriInfo.getQueryParameters().forEach((key, values) -> candidatePayload.put(key, values.getFirst()));
         var constraints = constraintService.getConstraints().values().stream().toList();
-        var taskAnalysis = analyzer.analyzeAllowedTasks(
+        return analyzer.analyzeAllowedTasks(
                 constraints,
                 constraintService.getKnownEvents(),
                 traceService.getTrace(),
                 candidatePayload
         );
-        
-        return Response.ok(taskAnalysis).build();
     }
 
     @GET
     @Path("/finishability")
-    public Response getFinishability() {
+    public FinishabilityResponse getFinishability() {
         var constraints = constraintService.getConstraints().values().stream().toList();
-        return Response.ok(analyzer.checkFinishability(constraints)).build();
+        return analyzer.checkFinishability(constraints);
     }
 }

@@ -1,16 +1,18 @@
 package de.ur.model;
 
-import lombok.AllArgsConstructor;
+import lombok.Builder;
 import lombok.Data;
 
-import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 @Data
-@AllArgsConstructor
+@Builder
 public class Constraint {
     private String name;
     private Long withinPeriod;
-    private ArrayList<EplStatement> eplStatements;
+    @Builder.Default
+    private List<EplStatement> eplStatements = new CopyOnWriteArrayList<>();
     private Event activationEvent;
     private ConstraintCondition activationCondition;
     private Event targetEvent;

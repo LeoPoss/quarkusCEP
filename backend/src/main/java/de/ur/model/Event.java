@@ -1,8 +1,21 @@
 package de.ur.model;
 
-public record Event(String name, EventType type) {
-    public enum EventType {
-        SIGNAL,
-        TASK
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+public sealed interface Event {
+    String name();
+
+    record Task(String name) implements Event {
+        @JsonProperty
+        public String type() {
+            return "TASK";
+        }
+    }
+
+    record Signal(String name) implements Event {
+        @JsonProperty
+        public String type() {
+            return "SIGNAL";
+        }
     }
 }

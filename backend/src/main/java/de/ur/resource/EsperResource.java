@@ -5,23 +5,28 @@ import com.espertech.esper.runtime.client.EPStatement;
 import de.ur.dto.DeployStatementRequest;
 import de.ur.dto.EnforcementRuleRequest;
 import de.ur.dto.EventRequest;
+import de.ur.model.EnforcementRule;
+import de.ur.model.ExecutionLogEntry;
+import de.ur.model.TraceEvent;
 import de.ur.service.ConstraintService;
 import de.ur.service.EnforcementService;
 import de.ur.service.EsperService;
-import de.ur.service.EventService;
+import de.ur.service.EventIntakeService;
 import de.ur.service.ResetService;
 import de.ur.service.SignalStateService;
 import de.ur.service.TraceService;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jboss.resteasy.reactive.RestResponse;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Path("/esper")
@@ -36,34 +41,34 @@ public class EsperResource {
     private final EnforcementService enforcementService;
     private final TraceService traceService;
     private final ResetService resetService;
-    private final EventService eventService;
+    private final EventIntakeService eventIntakeService;
 
     @GET
-    public Response getDeployments() {
-        return Response.ok(esperService.getDeploymentIds()).build();
+    public String[] getDeployments() {
+        return esperService.getDeploymentIds();
     }
 
     @GET
     @Path("/trace")
-    public Response getTrace() {
-        return Response.ok(traceService.getTrace()).build();
+    public List<TraceEvent> getTrace() {
+        return traceService.getTrace();
     }
 
     @GET
     @Path("/known-events")
-    public Response getKnownEvents() {
-        return Response.ok(constraintService.getKnownEvents()).build();
+    public Set<String> getKnownEvents() {
+        return constraintService.getKnownEvents();
     }
 
     @GET
     @Path("/signals")
-    public Response getSignalStates() {
-        return Response.ok(signalStateService.getAll()).build();
+    public Map<String, Map<String, String>> getSignalStates() {
+        return signalStateService.getAll();
     }
 
     @POST
     @Path("/deploy")
-    public Response deployStatement(DeployStatementRequest request) {
+    public Map<String, String> deployStatement(DeployStatementRequest request) {
         EPStatement statements = esperService.deployStatements(UUID.randomUUID().toString(), request.eplStatement());
 
         if (request.addListener()) {
@@ -80,21 +85,21 @@ public class EsperResource {
         response.put("deploymentId", statements.getDeploymentId());
         response.put("statementName", statements.getName());
 
-        return Response.ok(response).build();
+        return response;
     }
 
     @POST
     @Path("/event")
-    public Response sendEvent(EventRequest event) {
-        log.info("Received event: {}", event);
+    public Map<String, String> sendEvent(EventRequest event) {
+        log.debug("Received event: {}", event);
         validate(event);
         processSingleEvent(event);
-        return Response.ok(Map.of("status", "Event sent successfully")).build();
+        return Map.of("status", "Event sent successfully");
     }
 
     @POST
     @Path("/events/batch")
-    public Response receiveEventBatch(List<EventRequest> events) {
+    public Map<String, String> receiveEventBatch(List<EventRequest> events) {
         if (events == null || events.isEmpty()) {
             throw new IllegalArgumentException("Event list cannot be null or empty");
         }
@@ -103,7 +108,7 @@ public class EsperResource {
         for (EventRequest event : events) {
             processSingleEvent(event);
         }
-        return Response.ok(Map.of("status", "Batch of " + events.size() + " events sent successfully")).build();
+        return Map.of("status", "Batch of " + events.size() + " events sent successfully");
     }
 
     private static void validate(EventRequest event) {
@@ -121,57 +126,47 @@ public class EsperResource {
             }
         }
 
-        String eventType = event.eventType();
-        boolean isTask = constraintService.getKnownEvents().contains(eventType);
-        if (isTask) {
-            traceService.logExecution("COMPLETE", "Manual UI", eventType, "Manually completed task '" + eventType + "'.", payload);
-        }
-
-        if (constraintService.getKnownSignals().contains(eventType)) {
-            signalStateService.update(eventType, payload);
-        }
-
-        eventService.ingest(eventType, payload, isTask);
+        eventIntakeService.receive(event.eventType(), payload);
     }
 
     @POST
     @Path("/reset")
-    public Response resetEsper() {
+    public Map<String, Object> resetEsper() {
         resetService.resetAll();
-        return Response.ok(Map.of(
+        return Map.of(
                 "status", "Esper engine has been reset and reinitialized",
                 "timestamp", Instant.now()
-        )).build();
+        );
     }
 
     @GET
     @Path("/execution-logs")
-    public Response getExecutionLogs() {
-        return Response.ok(traceService.getExecutionLogs()).build();
+    public List<ExecutionLogEntry> getExecutionLogs() {
+        return traceService.getExecutionLogs();
     }
 
     @GET
     @Path("/enforcement")
-    public Response getEnforcementRules() {
-        return Response.ok(enforcementService.getRules()).build();
+    public Collection<EnforcementRule> getEnforcementRules() {
+        return enforcementService.getRules();
     }
 
     @POST
     @Path("/enforcement")
-    public Response createEnforcementRule(EnforcementRuleRequest request) {
+    public RestResponse<EnforcementRule> createEnforcementRule(EnforcementRuleRequest request) {
         var rule = enforcementService.createRule(
                 request.name(),
                 request.signalType(), request.conditionParam(),
                 request.conditionOperator(), request.conditionValue(),
                 request.durationSeconds(), request.actionEventType()
         );
-        return Response.status(Response.Status.CREATED).entity(rule).build();
+        return RestResponse.status(RestResponse.Status.CREATED, rule);
     }
 
     @DELETE
     @Path("/enforcement/{name}")
-    public Response removeEnforcementRule(@PathParam("name") String name) {
+    public Map<String, String> removeEnforcementRule(@PathParam("name") String name) {
         enforcementService.removeRule(name);
-        return Response.ok(Map.of("status", "Rule removed")).build();
+        return Map.of("status", "Rule removed");
     }
 }

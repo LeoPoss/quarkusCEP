@@ -8,7 +8,7 @@ type Constraint = {
     activation: string;
     activationType?: "Signal" | "Task";
     target?: string;
-    timer?: string;
+    withinPeriod?: string;
     condition?: Condition;
     targetCondition?: Condition;
     correlation?: { actParam: string; op: string; tgtParam: string };
@@ -50,7 +50,7 @@ async function createConstraint(page: Page, c: Constraint) {
 
     if (c.target) await field("Target").fill(c.target);
 
-    if (c.timer) await field("Deadline (s)").fill(c.timer);
+    if (c.withinPeriod) await field("Deadline (s)").fill(c.withinPeriod);
 
     if (c.autoPayload) {
         await form.getByText("Auto-execute", { exact: true }).click();
@@ -317,7 +317,7 @@ test("incident handling with chain and deadline", async ({ page }) => {
         name: "ResolveIn3s",
         activation: "Acknowledge",
         target: "Resolve",
-        timer: "3",
+        withinPeriod: "3",
     });
 
     // After Alarm, Acknowledge is the only allowed next task

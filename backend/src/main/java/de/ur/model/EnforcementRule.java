@@ -9,7 +9,7 @@ public class EnforcementRule {
     private String name;
     private String signalType;
     private String conditionParam;
-    private String conditionOperator;
+    private Operator conditionOperator;
     private String conditionValue;
     private long durationSeconds;
     private String actionEventType;

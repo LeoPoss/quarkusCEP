@@ -22,7 +22,7 @@ export interface ConstraintRequest {
     activationEventType?: EventKind | null;
     targetEvent: string;
     targetEventType: EventKind;
-    timer?: number | null;
+    withinPeriod?: number | null;
     activationCondition?: ConditionRequest;
     targetCondition?: ConditionRequest;
     correlationCondition?: CorrelationRequest;

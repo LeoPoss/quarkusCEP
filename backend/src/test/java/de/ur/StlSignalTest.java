@@ -57,6 +57,10 @@ class StlSignalTest {
         assertStatus("cryo", "INIT");
         assertStatus("smoke", "INIT");
         assertStatus("mode", "INIT");
+        given().get("/constraints").then()
+                .body("find { it.name == 'smoke' }.activationEvent.type", is("SIGNAL"))
+                .body("find { it.name == 'smoke' }.targetEvent.type", is("TASK"))
+                .body("find { it.name == 'smoke' }.activationCondition.operator", is("="));
 
         // Latest signal states are tracked per signal in /esper/signals
         given().get("/esper/signals").then()
@@ -129,7 +133,7 @@ class StlSignalTest {
                 "targetEvent", "CoolantFlow", "targetEventType", "signal",
                 "activationCondition", Map.of("param", "temp", "operator", ">", "value", "90"),
                 "targetCondition", Map.of("param", "rate", "operator", ">=", "value", "50"),
-                "timer", 1
+                "withinPeriod", 1
         ));
         // Same-signal recovery: Temp > 90 requires Temp < 70 within 1 s
         createConstraint("temp_recovery", "response", Map.of(
@@ -137,7 +141,7 @@ class StlSignalTest {
                 "targetEvent", "Temp", "targetEventType", "signal",
                 "activationCondition", Map.of("param", "temp", "operator", ">", "value", "90"),
                 "targetCondition", Map.of("param", "temp", "operator", "<", "value", "70"),
-                "timer", 1
+                "withinPeriod", 1
         ));
 
         // Cycle 1: Temp spikes to 95, CoolantFlow reaches 60 and Temp drops to 65 within 1 s -> both FULFILLED

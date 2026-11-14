@@ -2,29 +2,35 @@ package de.ur.service;
 
 import de.ur.model.ConstraintCondition;
 import de.ur.model.CorrelationCondition;
+import de.ur.model.Operator;
 
 import java.math.BigDecimal;
-import java.util.Set;
 
 /**
  * Generates EPL query fragments from condition/correlation DTOs.
  */
 public class EplQueryHelper {
 
-    private static final Set<String> NUMERIC_OPERATORS = Set.of("<", ">", "<=", ">=");
-
     public static boolean isConditionValid(ConstraintCondition condition) {
         return condition != null
                 && condition.param() != null && !condition.param().isBlank()
-                && condition.operator() != null && !condition.operator().isBlank()
+                && condition.operator() != null
                 && condition.value() != null && !condition.value().isBlank();
     }
 
     public static boolean isCorrelationValid(CorrelationCondition correlation) {
         return correlation != null
                 && correlation.activationParam() != null && !correlation.activationParam().isBlank()
-                && correlation.operator() != null && !correlation.operator().isBlank()
+                && correlation.operator() != null
                 && correlation.targetParam() != null && !correlation.targetParam().isBlank();
+    }
+
+    public static void requireLiteralSafe(String... values) {
+        for (String value : values) {
+            if (value != null && value.matches("(?s).*['\\\\\\p{Cntrl}].*")) {
+                throw new IllegalArgumentException("name and event names must not contain quotes, backslashes or control characters");
+            }
+        }
     }
 
     public static String toEplCondition(ConstraintCondition condition) {
@@ -36,7 +42,7 @@ public class EplQueryHelper {
      */
     public static String toEplCondition(ConstraintCondition condition, String prefix) {
         String safeParam = condition.param().replace("'", "''");
-        String validOperator = "==".equals(condition.operator()) ? "=" : condition.operator();
+        String validOperator = condition.operator().symbol();
 
         if ("true".equalsIgnoreCase(condition.value()) || "false".equalsIgnoreCase(condition.value())) {
             String booleanLiteral = condition.value().toUpperCase();
@@ -52,18 +58,6 @@ public class EplQueryHelper {
         }
     }
 
-    public static String negateOperator(String operator) {
-        return switch (operator) {
-            case ">" -> "<=";
-            case ">=" -> "<";
-            case "<" -> ">=";
-            case "<=" -> ">";
-            case "=", "==" -> "!=";
-            case "!=" -> "=";
-            default -> throw new IllegalArgumentException("Unsupported operator: " + operator);
-        };
-    }
-
     public static String toEplCorrelation(CorrelationCondition correlation) {
         return toEplCorrelation(correlation, "a.", "b.");
     }
@@ -75,14 +69,14 @@ public class EplQueryHelper {
     public static String toEplCorrelation(CorrelationCondition correlation, String activationPrefix, String targetPrefix) {
         String safeActivationParam = correlation.activationParam().replace("'", "''");
         String safeTargetParam = correlation.targetParam().replace("'", "''");
-        String validOperator = "==".equals(correlation.operator()) ? "=" : correlation.operator();
+        Operator operator = correlation.operator();
 
-        if (NUMERIC_OPERATORS.contains(correlation.operator())) {
+        if (operator.isNumeric()) {
             return "cast(cast(%spayload('%s'), string), double) %s cast(cast(%spayload('%s'), string), double)"
-                    .formatted(activationPrefix, safeActivationParam, validOperator, targetPrefix, safeTargetParam);
+                    .formatted(activationPrefix, safeActivationParam, operator.symbol(), targetPrefix, safeTargetParam);
         } else {
             return "%spayload('%s') %s %spayload('%s')"
-                    .formatted(activationPrefix, safeActivationParam, validOperator, targetPrefix, safeTargetParam);
+                    .formatted(activationPrefix, safeActivationParam, operator.symbol(), targetPrefix, safeTargetParam);
         }
     }
 }

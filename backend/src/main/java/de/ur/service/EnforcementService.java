@@ -1,12 +1,15 @@
 package de.ur.service;
 
+import de.ur.model.ConstraintCondition;
 import de.ur.model.EnforcementRule;
+import de.ur.model.Operator;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 @ApplicationScoped
 @Slf4j
@@ -21,14 +24,14 @@ public class EnforcementService {
     private final Map<String, String> deploymentIds = new ConcurrentHashMap<>();
 
     public EnforcementRule createRule(String name, String signalType,
-                                       String conditionParam, String conditionOperator, String conditionValue,
+                                       String conditionParam, Operator conditionOperator, String conditionValue,
                                        long durationSeconds, String actionEventType) {
-        for (String required : new String[]{name, signalType, conditionParam, conditionOperator, conditionValue, actionEventType}) {
-            if (required == null || required.isBlank()) {
-                throw new IllegalArgumentException("name, signalType, conditionParam, conditionOperator, "
-                        + "conditionValue and actionEventType are required");
-            }
+        if (conditionOperator == null || Stream.of(name, signalType, conditionParam, conditionValue, actionEventType)
+                .anyMatch(required -> required == null || required.isBlank())) {
+            throw new IllegalArgumentException("name, signalType, conditionParam, conditionOperator, "
+                    + "conditionValue and actionEventType are required");
         }
+        EplQueryHelper.requireLiteralSafe(name, signalType);
         if (rules.containsKey(name)) {
             throw new AlreadyExistsException("Enforcement rule '" + name + "' already exists");
         }
@@ -38,25 +41,23 @@ public class EnforcementService {
         deployRule(rule);
         rules.put(name, rule);
         log.info("Enforcement rule '{}' created: if {} {} {} for {}s → {}",
-                name, conditionParam, conditionOperator, conditionValue, durationSeconds, actionEventType);
+                name, conditionParam, conditionOperator.symbol(), conditionValue, durationSeconds, actionEventType);
         return rule;
     }
 
     private void deployRule(EnforcementRule rule) {
-        String antiOp = EplQueryHelper.negateOperator(rule.getConditionOperator());
+        Operator operator = rule.getConditionOperator();
         String epl = String.format(
                 "@name('enforcement-%s') " +
                 "SELECT * FROM PATTERN [" +
-                "  every a=GenericEvent(eventType='%s' AND cast(payload('%s'), double) %s %s)" +
+                "  every a=GenericEvent(eventType='%s' AND %s)" +
                 "  -> (timer:interval(%d sec) AND NOT " +
-                "      b=GenericEvent(eventType='%s' AND cast(payload('%s'), double) %s %s))" +
+                "      b=GenericEvent(eventType='%s' AND %s))" +
                 "]",
                 rule.getName(),
-                rule.getSignalType(), rule.getConditionParam(),
-                rule.getConditionOperator(), rule.getConditionValue(),
+                rule.getSignalType(), eplCondition(rule, operator),
                 rule.getDurationSeconds(),
-                rule.getSignalType(), rule.getConditionParam(),
-                antiOp, rule.getConditionValue()
+                rule.getSignalType(), eplCondition(rule, operator.negate())
         );
 
         var statement = esperService.deployStatements("enforcement-" + rule.getName(), epl);
@@ -68,6 +69,11 @@ public class EnforcementService {
                 fireRule(rule);
             }
         });
+    }
+
+    private static String eplCondition(EnforcementRule rule, Operator operator) {
+        return EplQueryHelper.toEplCondition(
+                new ConstraintCondition(rule.getConditionParam(), operator, rule.getConditionValue(), null));
     }
 
     private void fireRule(EnforcementRule rule) {

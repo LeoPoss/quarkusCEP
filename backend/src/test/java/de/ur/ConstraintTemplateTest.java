@@ -214,7 +214,7 @@ class ConstraintTemplateTest {
     @Test
     void responseTimerExpires() throws InterruptedException {
         reset();
-        createResponse(Map.of("timer", 1));
+        createResponse(Map.of("withinPeriod", 1));
         send("A", Map.of());
         assertStatus("TEMPORARY_VIOLATION");
         Thread.sleep(1500);
@@ -224,7 +224,7 @@ class ConstraintTemplateTest {
     @Test
     void responseTimerMetInTime() throws InterruptedException {
         reset();
-        createResponse(Map.of("timer", 1));
+        createResponse(Map.of("withinPeriod", 1));
         send("A", Map.of());
         send("B", Map.of());
         Thread.sleep(1500);
@@ -236,14 +236,14 @@ class ConstraintTemplateTest {
         // 1. Bounded Existence: expires if B does not arrive within 1s after first event
         reset();
         given().contentType(ContentType.JSON)
-                .body(Map.of("name", "ex_expire", "targetEvent", "B", "targetEventType", "task", "timer", 1))
+                .body(Map.of("name", "ex_expire", "targetEvent", "B", "targetEventType", "task", "withinPeriod", 1))
                 .post("/constraints/existence").then().statusCode(201);
         given().contentType(ContentType.JSON)
-                .body(Map.of("name", "notex_fulfill", "targetEvent", "B", "targetEventType", "task", "timer", 1))
+                .body(Map.of("name", "notex_fulfill", "targetEvent", "B", "targetEventType", "task", "withinPeriod", 1))
                 .post("/constraints/notexistence").then().statusCode(201);
         given().contentType(ContentType.JSON)
                 .body(Map.of("name", "notresp_fulfill", "activationEvent", "A", "targetEvent", "B",
-                        "activationEventType", "task", "targetEventType", "task", "timer", 1))
+                        "activationEventType", "task", "targetEventType", "task", "withinPeriod", 1))
                 .post("/constraints/notresponse").then().statusCode(201);
 
         send("A", Map.of());

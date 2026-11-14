@@ -8,9 +8,12 @@ import de.ur.model.Constraint;
 import de.ur.model.ConstraintStatus;
 import de.ur.model.StatementType;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Slf4j
 public class GenericStatusUpdateListener implements UpdateListener {
+    private static final Logger LATENCY = LoggerFactory.getLogger("de.ur.latency");
 
     private final Constraint constraint;
     private final ConstraintStatus statusToSet;
@@ -34,14 +37,14 @@ public class GenericStatusUpdateListener implements UpdateListener {
 
         EventBean event = newEvents[0];
 
-       if (event.get("timestamp") != null
+       if (LATENCY.isInfoEnabled() && event.get("timestamp") != null
             && this.statementType != StatementType.PERMANENT_VIOLATION) {
             long ingestNanos = (long) event.get("timestamp");
             double latencyMs = (System.nanoTime() - ingestNanos) / 1_000_000.0;
-            log.info("LATENCY,{},{},{}", constraint.getName(), this.statementType, latencyMs);
+            LATENCY.info("LATENCY,{},{},{}", constraint.getName(), this.statementType, latencyMs);
         }
 
-        log.info("Reacting to '{}' for constraint '{}'", statusToSet, constraint.getName());
+        log.debug("Reacting to '{}' for constraint '{}'", statusToSet, constraint.getName());
         constraint.updateStatus(statusToSet);
 
         // In a final state no statement can change the status anymore. The detection statements stay:

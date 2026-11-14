@@ -8,7 +8,6 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintCondition;
-import de.ur.model.GenericEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -55,24 +54,8 @@ public class AutoExecuteListener implements UpdateListener {
 
     private Map<String, String> extractTriggerPayload(EventBean event) {
         Map<String, String> triggerPayload = new HashMap<>();
-        try {
-            Object underlying = event.getUnderlying();
-            if (underlying instanceof Map<?, ?> map) {
-                if (map.containsKey("t1")) {
-                    Object t1Val = map.get("t1");
-                    if (t1Val instanceof GenericEvent ge) {
-                        triggerPayload = ge.getPayload();
-                    } else if (t1Val instanceof Map<?, ?> t1Map) {
-                        putNonNull(triggerPayload, t1Map);
-                    }
-                } else if (map.get("payload") instanceof Map<?, ?> pMap) {
-                    putNonNull(triggerPayload, pMap);
-                }
-            } else if (underlying instanceof GenericEvent ge) {
-                triggerPayload = ge.getPayload();
-            }
-        } catch (Exception ex) {
-            log.warn("Failed to extract trigger event payload", ex);
+        if (event.get("payload") instanceof Map<?, ?> payload) {
+            putNonNull(triggerPayload, payload);
         }
         return triggerPayload;
     }

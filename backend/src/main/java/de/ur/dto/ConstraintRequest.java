@@ -7,7 +7,7 @@ public record ConstraintRequest(
         String name,
         String activationEvent,
         String targetEvent,
-        Long timer,
+        Long withinPeriod,
         String activationEventType,
         String targetEventType,
         ConstraintCondition targetCondition,

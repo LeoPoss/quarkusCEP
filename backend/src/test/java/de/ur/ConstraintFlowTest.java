@@ -370,7 +370,7 @@ class ConstraintFlowTest {
         postConstraint(Map.of("name", "it's", "activationEvent", "A", "targetEvent", "B")).statusCode(400);
         postConstraint(Map.of("name", "c", "activationEvent", "A", "targetEvent", "B'")).statusCode(400);
         given().contentType(ContentType.JSON).body(Map.of("name", "c", "targetEvent", "B"))
-                .post("/constraints/unknown_type").then().statusCode(400);
+                .post("/constraints/unknown_type").then().statusCode(404);
 
         postConstraint(Map.of("name", "my constraint", "activationEvent", "A", "targetEvent", "B")).statusCode(201);
         postConstraint(Map.of("name", "my constraint", "activationEvent", "A", "targetEvent", "B")).statusCode(409);
@@ -505,7 +505,7 @@ class ConstraintFlowTest {
     @Test
     void responseTimerCoversEveryActivation() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "response", Map.of("timer", 1));
+        createConstraint("timed", "response", Map.of("withinPeriod", 1));
 
         sendEvent("A");
         sendEvent("B");
@@ -521,7 +521,7 @@ class ConstraintFlowTest {
     @Test
     void timedPrecedenceAcceptsTargetInsideWindow() {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "precedence", Map.of("timer", 1));
+        createConstraint("timed", "precedence", Map.of("withinPeriod", 1));
 
         sendEvent("A");
         assertTaskSafety("B", false);
@@ -532,7 +532,7 @@ class ConstraintFlowTest {
     @Test
     void timedPrecedenceRejectsTargetAfterWindow() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "precedence", Map.of("timer", 1));
+        createConstraint("timed", "precedence", Map.of("withinPeriod", 1));
 
         sendEvent("A");
         Thread.sleep(1500);
@@ -544,7 +544,7 @@ class ConstraintFlowTest {
     @Test
     void timedPrecedenceWindowRestartsWithEveryActivation() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "precedence", Map.of("timer", 1));
+        createConstraint("timed", "precedence", Map.of("withinPeriod", 1));
 
         sendEvent("A");
         Thread.sleep(1500);
@@ -557,7 +557,7 @@ class ConstraintFlowTest {
     @Test
     void timedPrecedenceWindowIsPerCorrelatedInstance() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "precedence", Map.of("timer", 1, "correlationCondition",
+        createConstraint("timed", "precedence", Map.of("withinPeriod", 1, "correlationCondition",
                 Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
 
         sendEvent("A", "1");
@@ -570,7 +570,7 @@ class ConstraintFlowTest {
     @Test
     void timedPrecedenceAcceptsCorrelatedTargetInsideWindow() {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "precedence", Map.of("timer", 1, "correlationCondition",
+        createConstraint("timed", "precedence", Map.of("withinPeriod", 1, "correlationCondition",
                 Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
 
         sendEvent("A", "1");
@@ -599,7 +599,7 @@ class ConstraintFlowTest {
     void timedPrecedenceFamilyUsesWindowBeforeTarget() throws InterruptedException {
         List<String> types = List.of("alternateprecedence", "chainprecedence", "notprecedence");
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        types.forEach(type -> createConstraint(type, type, Map.of("withinPeriod", 1)));
         sendEvent("A");
         sendEvent("B");
         assertStatus("alternateprecedence", "FULFILLED");
@@ -607,7 +607,7 @@ class ConstraintFlowTest {
         assertStatus("notprecedence", "PERMANENT_VIOLATION");
 
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        types.forEach(type -> createConstraint(type, type, Map.of("withinPeriod", 1)));
         sendEvent("A");
         Thread.sleep(1500);
         sendEvent("B");
@@ -621,7 +621,7 @@ class ConstraintFlowTest {
         for (String type : List.of("alternateprecedence", "chainprecedence", "notprecedence")) {
             boolean negative = type.equals("notprecedence");
             given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-            createConstraint(type, type, Map.of("timer", 1));
+            createConstraint(type, type, Map.of("withinPeriod", 1));
             sendEvent("A");
             assertTaskSafety("B", negative);
             Thread.sleep(1500);
@@ -633,14 +633,14 @@ class ConstraintFlowTest {
     void timedAlternateAndChainResponseHaveDeadline() throws InterruptedException {
         List<String> types = List.of("alternateresponse", "chainresponse");
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        types.forEach(type -> createConstraint(type, type, Map.of("withinPeriod", 1)));
         sendEvent("A");
         sendEvent("B");
         Thread.sleep(1300);
         types.forEach(type -> assertStatus(type, "FULFILLED"));
 
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        types.forEach(type -> createConstraint(type, type, Map.of("timer", 1)));
+        types.forEach(type -> createConstraint(type, type, Map.of("withinPeriod", 1)));
         sendEvent("A");
         Thread.sleep(1300);
         types.forEach(type -> assertStatus(type, "PERMANENT_VIOLATION"));
@@ -677,14 +677,14 @@ class ConstraintFlowTest {
     void timedRespondedExistenceWindowReachesBothWays() throws InterruptedException {
         for (List<String> order : List.of(List.of("A", "B"), List.of("B", "A"))) {
             given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-            createConstraint("timed", "respondedexistence", Map.of("timer", 1));
+            createConstraint("timed", "respondedexistence", Map.of("withinPeriod", 1));
             order.forEach(ConstraintFlowTest::sendEvent);
             Thread.sleep(1300);
             assertStatus("timed", "FULFILLED");
         }
 
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("timed", "respondedexistence", Map.of("timer", 1));
+        createConstraint("timed", "respondedexistence", Map.of("withinPeriod", 1));
         sendEvent("B");
         Thread.sleep(1500);
         sendEvent("A");
@@ -746,9 +746,9 @@ class ConstraintFlowTest {
         assertStatus("p", "PERMANENT_VIOLATION");
 
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("p", "precedence", Map.of("timer", 1));
-        createConstraint("re", "respondedexistence", Map.of("timer", 1));
-        createConstraint("nr", "notresponse", Map.of("timer", 1));
+        createConstraint("p", "precedence", Map.of("withinPeriod", 1));
+        createConstraint("re", "respondedexistence", Map.of("withinPeriod", 1));
+        createConstraint("nr", "notresponse", Map.of("withinPeriod", 1));
         sendEvent("A");
         sendEvent("B");
         assertStatus("p", "FULFILLED");
@@ -767,7 +767,7 @@ class ConstraintFlowTest {
     @Test
     void timedNotResponseForbidsTargetOnlyInsideWindow() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
-        createConstraint("nr", "notresponse", Map.of("timer", 1));
+        createConstraint("nr", "notresponse", Map.of("withinPeriod", 1));
         sendEvent("A");
         assertTaskSafety("B", true);
         Thread.sleep(1500);
@@ -805,7 +805,7 @@ class ConstraintFlowTest {
 
     @Test
     void correlatedDeadlineNeedsTargetOfSameInstance() throws InterruptedException {
-        Map<String, Object> timedCorrelation = Map.of("timer", 1, "correlationCondition",
+        Map<String, Object> timedCorrelation = Map.of("withinPeriod", 1, "correlationCondition",
                 Map.of("activationParam", "id", "operator", "=", "targetParam", "id"));
         List<String> types = List.of("response", "alternateresponse", "chainresponse", "respondedexistence");
 
@@ -828,7 +828,7 @@ class ConstraintFlowTest {
     void analyzerAppliesCorrelationAndWindowToSignalActivation() throws InterruptedException {
         given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
         createConstraint("p", "precedence", Map.of("activationEvent", "S", "activationEventType", "signal",
-                "timer", 1, "correlationCondition", Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
+                "withinPeriod", 1, "correlationCondition", Map.of("activationParam", "id", "operator", "=", "targetParam", "id")));
         sendEvent("S", "1");
         assertTaskSafety("B", "1", false);
         assertTaskSafety("B", "2", true);

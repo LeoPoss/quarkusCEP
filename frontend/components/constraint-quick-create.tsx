@@ -168,7 +168,7 @@ export default function ConstraintQuickCreate({ onCreated }: { onCreated?: () =>
     const [activationEventType, setActivationEventType] = useState<EventKind>("task");
     const [targetEvent, setTargetEvent] = useState("");
     const [targetEventType, setTargetEventType] = useState<EventKind>("task");
-    const [timer, setTimer] = useState("");
+    const [withinPeriod, setWithinPeriod] = useState("");
 
     const [actParam, setActParam] = useState("");
     const [actOperator, setActOperator] = useState<string | null>(null);
@@ -221,7 +221,7 @@ export default function ConstraintQuickCreate({ onCreated }: { onCreated?: () =>
             activationEventType: isSingleEvent ? null : activationEventType,
             targetEvent: isSingleEvent ? activationEvent.trim() : targetEvent.trim(),
             targetEventType: isSingleEvent ? activationEventType : targetEventType,
-            timer: timer ? parseInt(timer, 10) : null,
+            withinPeriod: withinPeriod ? parseInt(withinPeriod, 10) : null,
             autoExecute: isSingleEvent ? false : autoExecute,
             autoExecutePayload: (isSingleEvent ? false : autoExecute)
                 ? autoExecutePayload.trim()
@@ -279,7 +279,7 @@ export default function ConstraintQuickCreate({ onCreated }: { onCreated?: () =>
         if (!constraintType || !name || !activationEvent) return null;
 
         const type = constraintType.toUpperCase();
-        const ct = timer ? `[0,${timer}]` : "";
+        const ct = withinPeriod ? `[0,${withinPeriod}]` : "";
 
         const fmtCond = (p: string, op: string | null, v: string) =>
             p && op && v ? `[${p} ${op} ${v}]` : "";
@@ -416,8 +416,8 @@ export default function ConstraintQuickCreate({ onCreated }: { onCreated?: () =>
                     <SecondsField
                         label="Deadline (s)"
                         description="Optional. The constraint must be satisfied within this time."
-                        value={timer}
-                        onChange={setTimer}
+                        value={withinPeriod}
+                        onChange={setWithinPeriod}
                     />
                 </div>
             </Fieldset>
