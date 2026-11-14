@@ -17,10 +17,13 @@ import de.ur.service.SignalStateService;
 import de.ur.service.TraceService;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
+import io.smallrye.mutiny.Multi;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jboss.resteasy.reactive.RestResponse;
+import org.jboss.resteasy.reactive.RestStreamElementType;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
@@ -52,6 +55,17 @@ public class EsperResource {
     @Path("/trace")
     public List<TraceEvent> getTrace() {
         return traceService.getTrace();
+    }
+
+    @GET
+    @Path("/changes")
+    @Produces(MediaType.SERVER_SENT_EVENTS)
+    @RestStreamElementType(MediaType.TEXT_PLAIN)
+    public Multi<Long> getChanges() {
+        return Multi.createFrom().ticks().every(Duration.ofMillis(200))
+                .onOverflow().drop()
+                .map(tick -> esperService.getVersion())
+                .skip().repetitions();
     }
 
     @GET

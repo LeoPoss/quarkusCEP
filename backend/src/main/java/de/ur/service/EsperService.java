@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 @ApplicationScoped
@@ -26,6 +27,7 @@ public class EsperService {
     private final EPCompiler compiler = EPCompilerProvider.getCompiler();
     private final Queue<String> retired = new ConcurrentLinkedQueue<>();
     private final ReentrantReadWriteLock eventLock = new ReentrantReadWriteLock();
+    private final AtomicLong version = new AtomicLong();
 
     void onStart(@Observes StartupEvent event) {
         log.info("Initializing Esper service");
@@ -82,6 +84,15 @@ public class EsperService {
             eventLock.readLock().unlock();
         }
         undeployRetired();
+        markChanged();
+    }
+
+    public void markChanged() {
+        version.incrementAndGet();
+    }
+
+    public long getVersion() {
+        return version.get();
     }
 
     public void undeploy(String deploymentId) {

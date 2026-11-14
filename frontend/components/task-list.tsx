@@ -54,7 +54,6 @@ export default function TaskList() {
     const { data: constraints = [] } = useQuery<Constraint[]>({
         queryKey: ["constraints"],
         queryFn: () => api.get("constraints").json(),
-        refetchInterval: 1000,
     });
 
     const params = taskParams(constraints);

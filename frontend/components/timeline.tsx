@@ -53,19 +53,16 @@ export default function Timeline() {
     const { data: trace = [] } = useQuery<TraceEvent[]>({
         queryKey: ["esper", "trace"],
         queryFn: () => api.get("esper/trace").json(),
-        refetchInterval: 1000,
     });
 
     const { data: logs = [] } = useQuery<ExecutionLog[]>({
         queryKey: ["esper", "execution-logs"],
         queryFn: () => api.get("esper/execution-logs").json(),
-        refetchInterval: 1000,
     });
 
     const { data: constraints = noConstraints, dataUpdatedAt } = useQuery<Constraint[]>({
         queryKey: ["constraints"],
         queryFn: () => api.get("constraints").json(),
-        refetchInterval: 1000,
     });
 
     // Filled by the signal panel; signals are not part of the backend trace

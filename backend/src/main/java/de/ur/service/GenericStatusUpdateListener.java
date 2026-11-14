@@ -46,6 +46,7 @@ public class GenericStatusUpdateListener implements UpdateListener {
 
         log.debug("Reacting to '{}' for constraint '{}'", statusToSet, constraint.getName());
         constraint.updateStatus(statusToSet);
+        esperService.markChanged();
 
         // In a final state no statement can change the status anymore. The detection statements stay:
         // they define the constraintStatus stream and drive auto-execute.

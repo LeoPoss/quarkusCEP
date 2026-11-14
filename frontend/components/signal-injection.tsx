@@ -92,13 +92,11 @@ export default function SignalInjection() {
     const { data: signalStates = {} } = useQuery<Record<string, Record<string, string>>>({
         queryKey: ["esper", "signals"],
         queryFn: async () => await api.get("esper/signals").json(),
-        refetchInterval: 1000,
     });
 
     const { data: constraints = [] } = useQuery<Constraint[]>({
         queryKey: ["constraints"],
         queryFn: async () => await api.get("constraints").json(),
-        refetchInterval: 1000,
     });
 
     const controls = signalControls(constraints);

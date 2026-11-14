@@ -27,7 +27,6 @@ export default function ConstraintsList() {
     } = useQuery<Constraint[]>({
         queryKey: ["constraints"],
         queryFn: fetchConstraints,
-        refetchInterval: 1000,
     });
 
     if (isLoading) {
