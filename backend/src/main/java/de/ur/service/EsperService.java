@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 @ApplicationScoped
@@ -51,7 +52,7 @@ public class EsperService {
     }
 
 
-    public EPStatement deployStatements(String name, String query) {
+    public EPStatement deployStatements(String name, String query, UpdateListener... listeners) {
         try {
             CompilerArguments args = new CompilerArguments();
             args.getPath().add(runtime.getRuntimePath());
@@ -60,9 +61,18 @@ public class EsperService {
                     .setAccessModifierEventType(env -> NameAccessModifier.PUBLIC);
             EPCompiled compiled = compiler.compile("@name('" + name + "') " + query, args);
 
-            EPDeployment deployment = runtime.getDeploymentService()
-                    .deploy(compiled);
-            return deployment.getStatements()[0];
+            Lock lock = runtime.getRuntimeInstanceWideLock().writeLock();
+            lock.lock();
+            try {
+                EPStatement statement = runtime.getDeploymentService()
+                        .deploy(compiled).getStatements()[0];
+                for (UpdateListener listener : listeners) {
+                    statement.addListener(listener);
+                }
+                return statement;
+            } finally {
+                lock.unlock();
+            }
         } catch (EPCompileException | EPDeployException ex) {
             // Statements are generated from request data, so this is a bad request
             throw new IllegalArgumentException("Invalid EPL: " + ex.getMessage(), ex);

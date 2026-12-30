@@ -3,10 +3,16 @@ package de.ur;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintStatus;
 import de.ur.model.ConstraintType;
+import com.espertech.esper.runtime.client.EPStatement;
+import com.espertech.esper.runtime.client.UpdateListener;
 import de.ur.dto.AllowedTaskResponse;
+import de.ur.dto.ConstraintRequest;
+import de.ur.model.GenericEvent;
 import de.ur.service.AnalyzerService;
 import de.ur.service.ConstraintService;
+import de.ur.service.EsperService;
 import de.ur.service.TraceService;
+import de.ur.service.constraint.ConstraintTemplates;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.restassured.response.ValidatableResponse;
@@ -28,6 +34,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -45,6 +52,8 @@ class ConstraintFlowTest {
     AnalyzerService analyzer;
     @Inject
     TraceService traceService;
+    @Inject
+    EsperService esperService;
 
     /**
      * Replays every trace of length 3 over the tasks A, B, C, plus multi-cycle traces of length 4,
@@ -836,6 +845,38 @@ class ConstraintFlowTest {
         assertTaskSafety("B", "1", true);
         sendEvent("B", "1");
         assertStatus("p", "PERMANENT_VIOLATION");
+    }
+
+    @Test
+    void existenceTemplatesSurviveEventsDuringCreation() throws InterruptedException {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        EsperService eventAfterEveryDeployment = new EsperService() {
+            @Override
+            public EPStatement deployStatements(String name, String query, UpdateListener... listeners) {
+                EPStatement statement = esperService.deployStatements(name, query, listeners);
+                esperService.sendEvent(new GenericEvent("1", "X", System.nanoTime(), Map.of(), false));
+                return statement;
+            }
+
+            @Override
+            public void retire(String deploymentId) {
+                esperService.retire(deploymentId);
+            }
+        };
+        ConstraintService service = new ConstraintService(
+                new ConstraintTemplates(eventAfterEveryDeployment), eventAfterEveryDeployment, null, null);
+        for (ConstraintType type : List.of(ConstraintType.EXISTENCE, ConstraintType.NOT_EXISTENCE)) {
+            service.setupConstraint(type, new ConstraintRequest(type + "_open", null, "B", null, null, "task",
+                    null, null, null, null, null));
+            service.setupConstraint(type, new ConstraintRequest(type + "_timed", null, "B", 1L, null, "task",
+                    null, null, null, null, null));
+        }
+        Map<String, Constraint> constraints = service.getConstraints();
+        assertEquals(ConstraintStatus.TEMPORARY_VIOLATION, constraints.get("EXISTENCE_open").getStatus());
+        assertEquals(ConstraintStatus.TEMPORARY_VIOLATION, constraints.get("NOT_EXISTENCE_open").getStatus());
+        Thread.sleep(1400);
+        assertEquals(ConstraintStatus.PERMANENT_VIOLATION, constraints.get("EXISTENCE_timed").getStatus());
+        assertEquals(ConstraintStatus.FULFILLED, constraints.get("NOT_EXISTENCE_timed").getStatus());
     }
 
     @Test

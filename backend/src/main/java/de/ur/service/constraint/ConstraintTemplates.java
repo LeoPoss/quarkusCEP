@@ -48,12 +48,15 @@ public class ConstraintTemplates {
         return switch (type) {
             case EXISTENCE -> new Template(
                     c -> deploy(c, statusQuery(c, TARGET), FULFILLMENT),
-                    this::activationPerEvent,
-                    c -> deployFirstDeadline(c, PERMANENT_VIOLATION),
+                    c -> {
+                        deployFirstDeadline(c, PERMANENT_VIOLATION);
+                        activationOnFirstEvent(c);
+                    },
+                    NONE,
                     NEVER);
             case NOT_EXISTENCE -> new Template(
                     c -> deployFirstDeadline(c, FULFILLMENT),
-                    this::activationPerEvent,
+                    this::activationOnFirstEvent,
                     c -> deploy(c, statusQuery(c, TARGET), PERMANENT_VIOLATION),
                     (c, h) -> h.isTarget());
             case RESPONDED_EXISTENCE -> new Template(
@@ -196,12 +199,12 @@ public class ConstraintTemplates {
 
     }
 
-    private void activationPerEvent(Constraint constraint) {
+    private void activationOnFirstEvent(Constraint constraint) {
         String query = """
                 INSERT INTO constraintStatus
                 SELECT '%s' as name, 'ACTIVATION' as type
                 FROM PATTERN [
-                     every a=GenericEvent() -> (timer:interval(0 sec) and not GenericEvent())
+                     a=GenericEvent() -> timer:interval(0 sec)
                  ];""".formatted(constraint.getName());
 
         deploy(constraint, query, TEMPORARY_VIOLATION);
@@ -495,17 +498,17 @@ public class ConstraintTemplates {
     private EPStatement deploy(Constraint constraint, String query, StatementType type) {
         long sameType = constraint.getEplStatements().stream().filter(s -> s.type() == type).count();
         String statementName = constraint.getName() + "_" + type.name().toLowerCase() + (sameType == 0 ? "" : "_" + (sameType + 1));
-        EPStatement statement = esperService.deployStatements(statementName, query);
-        constraint.getEplStatements().add(new EplStatement(statement.getDeploymentId(), query, type));
         ConstraintStatus status = switch (type) {
             case FULFILLMENT -> ConstraintStatus.FULFILLED;
             case TEMPORARY_VIOLATION -> ConstraintStatus.TEMPORARY_VIOLATION;
             case PERMANENT_VIOLATION -> ConstraintStatus.PERMANENT_VIOLATION;
             default -> null;
         };
-        if (status != null) {
-            statement.addListener(new GenericStatusUpdateListener(constraint, status, esperService, type));
-        }
+        EPStatement statement = status == null
+                ? esperService.deployStatements(statementName, query)
+                : esperService.deployStatements(statementName, query,
+                        new GenericStatusUpdateListener(constraint, status, esperService, type));
+        constraint.getEplStatements().add(new EplStatement(statement.getDeploymentId(), query, type));
         return statement;
     }
 }
