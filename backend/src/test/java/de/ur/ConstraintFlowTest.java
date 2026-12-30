@@ -3,6 +3,7 @@ package de.ur;
 import de.ur.model.Constraint;
 import de.ur.model.ConstraintStatus;
 import de.ur.model.ConstraintType;
+import de.ur.model.TraceEvent;
 import de.ur.dto.AllowedTaskResponse;
 import de.ur.service.AnalyzerService;
 import de.ur.service.ConstraintService;
@@ -28,6 +29,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -855,6 +857,36 @@ class ConstraintFlowTest {
                 .body(Map.of("name", "r", "signalType", "S", "actionEventType", "T", "conditionParam", "x",
                         "conditionValue", "1", "durationSeconds", 1))
                 .post("/esper/enforcement").then().statusCode(400);
+    }
+
+    @Test
+    void analyzerSharesTraceAcrossConstraints() {
+        given().contentType(ContentType.JSON).post("/esper/reset").then().statusCode(200);
+        createConstraint("seen", "precedence", Map.of("targetEvent", "Seen"));
+        createConstraint("unseen", "precedence", Map.of("activationEvent", "X", "targetEvent", "Unseen"));
+        createConstraint("window", "precedence", Map.of("targetEvent", "Window", "withinPeriod", 60));
+        createConstraint("expired", "precedence", Map.of("targetEvent", "Expired", "withinPeriod", 5));
+        createConstraint("met", "precedence", Map.of("targetEvent", "Met",
+                "activationCondition", Map.of("param", "k", "operator", ">", "value", "1")));
+        createConstraint("unmet", "precedence", Map.of("targetEvent", "Unmet",
+                "activationCondition", Map.of("param", "k", "operator", ">", "value", "2")));
+        createConstraint("before", "alternateprecedence", Map.of("activationEvent", "D", "targetEvent", "Before"));
+        createConstraint("after", "alternateprecedence", Map.of("targetEvent", "After"));
+        createConstraint("never", "alternateprecedence", Map.of("activationEvent", "X", "targetEvent", "Never"));
+
+        long now = System.currentTimeMillis();
+        List<TraceEvent> trace = new ArrayList<>();
+        for (String event : List.of("D", "Before", "After", "A", "A")) {
+            trace.add(new TraceEvent(event, Map.of("k", trace.size() == 3 ? "2" : "1"), now - 30_000));
+        }
+        for (int i = 0; i < 200; i++) {
+            trace.add(new TraceEvent("C", Map.of("k", "9"), now));
+        }
+
+        Set<String> tasks = Set.of("Seen", "Unseen", "Window", "Expired", "Met", "Unmet", "Before", "After", "Never");
+        Set<String> unsafe = analyzer.analyzeAllowedTasks(List.copyOf(constraintService.getConstraints().values()), tasks, trace, null)
+                .stream().filter(AllowedTaskResponse::isUnsafe).map(AllowedTaskResponse::task).collect(Collectors.toSet());
+        assertEquals(Set.of("Unseen", "Expired", "Unmet", "Before", "Never"), unsafe);
     }
 
     private static void assertTaskSafety(String task, String id, boolean expectedUnsafe) {
