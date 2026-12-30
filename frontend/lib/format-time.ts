@@ -1,3 +1,9 @@
+const timeFormat = new Intl.DateTimeFormat("de-DE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+});
+
 /**
  * Normalizes raw timestamps from backend (which use System.nanoTime() or epoch millis)
  * into a standard format for sorting and display.
@@ -23,11 +29,9 @@ export function formatTimeStr(rawTimestamp: number): string {
 
     // If it's epoch milliseconds (> 1.5 trillion, i.e. 2020+)
     if (ms > 1.5e12) {
-        return new Date(ms).toLocaleTimeString("de-DE", {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-        });
+        const date = new Date(ms);
+
+        return isNaN(date.getTime()) ? "Invalid Date" : timeFormat.format(date);
     }
 
     // If it's relative uptime ms from System.nanoTime()
