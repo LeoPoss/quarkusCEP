@@ -50,8 +50,9 @@ public class AnalyzerService {
         if (constraints == null || possibleEvents == null || trace == null) {
             throw new IllegalArgumentException("Parameters cannot be null");
         }
+        TraceIndex index = new TraceIndex(trace);
         Map<String, String> payload = candidatePayload != null && !candidatePayload.isEmpty() ? candidatePayload
-                : trace.isEmpty() ? null : trace.getLast().payload();
+                : index.trace.isEmpty() ? null : index.trace.getLast().payload();
         return possibleEvents.stream().map(event -> {
             for (var constraint : constraints) {
                 ConstraintStatus status = constraint.getStatus();
@@ -59,7 +60,7 @@ public class AnalyzerService {
                         || (FULFILLED.equals(status) && constraint.isFulfillmentFinal())) {
                     continue;
                 }
-                if (constraintTemplates.wouldViolate(constraint, new TraceHypothesis(constraint, event, trace, payload, signalStateService))) {
+                if (constraintTemplates.wouldViolate(constraint, new TraceHypothesis(constraint, event, index, payload, signalStateService))) {
                     Map<String, String> conditions = describeConditions(constraint, event);
                     log.debug("  [!] Event '{}' is unsafe: violates {} ({}). Conditions: {}", event,
                             constraint.getName(), constraint.getType(), conditions);

@@ -18,18 +18,23 @@ import java.util.Map;
 @Slf4j
 final class TraceHypothesis implements Hypothesis {
     private final Constraint constraint;
+    private final TraceIndex index;
     private final List<TraceEvent> trace;
     private final boolean activation;
     private final boolean target;
     private final Map<String, String> payload;
     private final SignalStateService signalStateService;
+    private final CorrelationCondition correlation;
 
-    TraceHypothesis(Constraint constraint, String event, List<TraceEvent> trace, Map<String, String> payload,
+    TraceHypothesis(Constraint constraint, String event, TraceIndex index, Map<String, String> payload,
             SignalStateService signalStateService) {
         this.constraint = constraint;
-        this.trace = trace;
+        this.index = index;
+        this.trace = index.trace;
         this.payload = payload;
         this.signalStateService = signalStateService;
+        this.correlation = payload != null && EplQueryHelper.isCorrelationValid(constraint.getCorrelationCondition())
+                ? constraint.getCorrelationCondition() : null;
         Event act = constraint.getActivationEvent();
         Event trg = constraint.getTargetEvent();
         boolean isAct = act != null && event.equals(act.name());
@@ -63,12 +68,12 @@ final class TraceHypothesis implements Hypothesis {
 
     @Override
     public boolean activationSeen() {
-        return activationSeen(trace);
+        return activationSeenSince(Long.MIN_VALUE);
     }
 
     private boolean correlatesAsActivation(TraceEvent event) {
-        CorrelationCondition c = constraint.getCorrelationCondition();
-        if (!EplQueryHelper.isCorrelationValid(c) || payload == null) {
+        CorrelationCondition c = correlation;
+        if (c == null) {
             return true;
         }
         return target ? compare(event.payload(), c.activationParam(), c.operator(), payload.get(c.targetParam()))
@@ -76,8 +81,8 @@ final class TraceHypothesis implements Hypothesis {
     }
 
     private boolean correlatesAsTarget(TraceEvent event) {
-        CorrelationCondition c = constraint.getCorrelationCondition();
-        if (!EplQueryHelper.isCorrelationValid(c) || payload == null) {
+        CorrelationCondition c = correlation;
+        if (c == null) {
             return true;
         }
         return target ? !isEquality(c) || compare(event.payload(), c.targetParam(), Operator.EQ, payload.get(c.targetParam()))
@@ -99,10 +104,10 @@ final class TraceHypothesis implements Hypothesis {
         if (act instanceof Event.Signal && signalStateService.updatedAt(act.name()) < since) {
             return false;
         }
-        return activationSeen(trace.stream().filter(event -> event.timestamp() >= since).toList());
+        return activationSeenSince(since);
     }
 
-    private boolean activationSeen(List<TraceEvent> trace) {
+    private boolean activationSeenSince(long since) {
         Event act = constraint.getActivationEvent();
         if (act == null) {
             return false;
@@ -114,7 +119,8 @@ final class TraceHypothesis implements Hypothesis {
                     && (condition == null || condition.matches(state)
                             && signalStateService.isTimerConditionMet(constraint.getName(), act.name(), condition, true));
         }
-        return trace.stream().anyMatch(event -> isValidActivation(event, act));
+        return index.anyMatch(act.name(), event -> event.timestamp() >= since
+                && isEventValid(event, condition) && correlatesAsActivation(event));
     }
 
     private boolean isValidActivation(TraceEvent event, Event act) {
@@ -173,6 +179,9 @@ final class TraceHypothesis implements Hypothesis {
             return activationSeen();
         }
         for (int i = trace.size() - 1; i >= 0; i--) {
+            if (i == trace.size() - 100 && !index.anyMatch(act.name(), event -> true)) {
+                return false;
+            }
             TraceEvent traceEvent = trace.get(i);
             if (isValidActivation(traceEvent, act)) {
                 return true;
