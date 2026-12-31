@@ -122,10 +122,7 @@ export default function Timeline() {
                     ) : (
                         <ol className="relative space-y-2 before:absolute before:left-[3px] before:top-1 before:bottom-1 before:w-px before:bg-divider">
                             {entries.map((e, i) => (
-                                <li
-                                    key={`${e.kind}-${e.timestamp}-${e.title}-${i}`}
-                                    className="relative flex gap-3 pl-0"
-                                >
+                                <li key={entries.length - i} className="relative flex gap-3 pl-0">
                                     <span
                                         className={`mt-1.5 h-[7px] w-[7px] shrink-0 rounded-full ring-2 ring-background ${kindStyle[e.kind].dot}`}
                                     />
